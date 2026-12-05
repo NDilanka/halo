@@ -10,12 +10,14 @@ from __future__ import annotations
 import argparse
 import importlib
 import json
+import math
 import os
 import re
 import secrets
 import shlex
 import subprocess
 import sys
+import time
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -45,6 +47,15 @@ JOB_NAME_PREFIXES = (JOB_NAME_PREFIX, SFT_JOB_NAME_PREFIX)
 DEFAULT_SFT_CONFIG = "configs/sft_qwen3_4b_lora.yaml"
 SFT_PROBE_MAX_STEPS = 20
 SFT_PROBE_TIMEOUT = "20m"
+DEFAULT_SFT_TIMEOUT_BUFFER_MINUTES = 60
+CHECKPOINT_PREFIX = "checkpoint-"
+CHECKPOINT_READY_MARKER = "trainer_state.json"
+DEFAULT_WATCH_POLL_SECONDS = 30.0
+DEFAULT_WATCH_SETTLE_SECONDS = 5.0
+WATCHER_STOP_FILE = "/tmp/sft_ckpt_watcher.stop"
+WATCHER_LOG_FILE = "/tmp/sft_ckpt_watcher.log"
+DURATION_PATTERN = re.compile(r"^(\d+)([smhd])$")
+_DURATION_UNITS = {"s": 1, "m": 60, "h": 3600, "d": 86400}
 JOB_ID_PATTERN = re.compile(r"\b[0-9a-f]{24}\b")
 
 AUTH_CHECK = """import json, os, urllib.request
@@ -162,8 +173,6 @@ def _job_stage(job_id: str) -> str | None:
 
 def _wait_and_log(job_id: str) -> None:
     """Wait for ``job_id`` to finish (surviving transient SSE disconnects), then print its logs."""
-    import time
-
     terminal = {"COMPLETED", "ERROR", "CANCELED", "FAILED"}
     try:
         while True:
@@ -218,7 +227,168 @@ def publish(folder: Path, repo: str, path_in_repo: str, repo_type: str) -> None:
         raise SystemExit(
             f"publish to {repo}:{path_in_repo} left {len(unverified)} file(s) unverified: {unverified[:5]}"
         )
-    print(f"published {len(local)} file(s) to {repo}:{path_in_repo}")
+    print(f"published {len(local)} file(s) to {repo}:{path_in_repo}", flush=True)
+
+
+def _checkpoint_sort_key(path: Path) -> tuple[int, int, str]:
+    """Order ``checkpoint-<step>`` directories numerically by step, then lexicographically."""
+    suffix = path.name.removeprefix(CHECKPOINT_PREFIX)
+    if suffix.isdigit():
+        return (0, int(suffix), path.name)
+    return (1, 0, path.name)
+
+
+def _dir_snapshot(folder: Path) -> tuple[tuple[str, int, int], ...] | None:
+    """Return a sorted ``(relpath, size, mtime_ns)`` snapshot, or None if files disappear mid-scan."""
+    entries: list[tuple[str, int, int]] = []
+    try:
+        for path in folder.rglob("*"):
+            if path.is_file():
+                st = path.stat()
+                entries.append((path.relative_to(folder).as_posix(), st.st_size, st.st_mtime_ns))
+    except FileNotFoundError:
+        return None
+    entries.sort()
+    return tuple(entries)
+
+
+def watch_checkpoints(
+    output_dir: Path,
+    repo: str,
+    path_in_repo: str,
+    repo_type: str,
+    *,
+    poll_seconds: float = DEFAULT_WATCH_POLL_SECONDS,
+    settle_seconds: float = DEFAULT_WATCH_SETTLE_SECONDS,
+    stop_file: Path | None = None,
+) -> list[str]:
+    """Poll ``output_dir`` for completed ``checkpoint-*`` folders and upload+verify each via ``publish``."""
+    clean_path = path_in_repo.strip("/")
+    uploaded: set[str] = set()
+    pending_snap: dict[str, tuple[tuple[str, int, int], ...]] = {}
+    pending_since: dict[str, float] = {}
+
+    def _scan_once() -> None:
+        if not output_dir.is_dir():
+            return
+        candidates = sorted(
+            (p for p in output_dir.iterdir() if p.is_dir() and p.name.startswith(CHECKPOINT_PREFIX)),
+            key=_checkpoint_sort_key,
+        )
+        now = time.monotonic()
+        for ckpt in candidates:
+            if ckpt.name in uploaded:
+                continue
+            if not (ckpt / CHECKPOINT_READY_MARKER).is_file():
+                continue
+            snap = _dir_snapshot(ckpt)
+            if not snap:
+                continue
+            if pending_snap.get(ckpt.name) != snap:
+                pending_snap[ckpt.name] = snap
+                pending_since[ckpt.name] = now
+                if settle_seconds > 0:
+                    continue
+            if now - pending_since[ckpt.name] < settle_seconds:
+                continue
+            snap2 = _dir_snapshot(ckpt)
+            if snap2 != snap:
+                pending_snap[ckpt.name] = snap2 or ()
+                pending_since[ckpt.name] = time.monotonic()
+                continue
+            dest = f"{clean_path}/{ckpt.name}" if clean_path else ckpt.name
+            try:
+                publish(ckpt, repo, dest, repo_type)
+            except (SystemExit, OSError, RuntimeError) as exc:
+                print(
+                    f"[ckpt-watcher] warning: upload failed for {ckpt.name} ({exc}); will retry",
+                    file=sys.stderr,
+                    flush=True,
+                )
+                continue
+            uploaded.add(ckpt.name)
+            pending_snap.pop(ckpt.name, None)
+            pending_since.pop(ckpt.name, None)
+            print(f"[ckpt-watcher] verified upload {ckpt.name} -> {repo}:{dest}", flush=True)
+
+    while True:
+        _scan_once()
+        if stop_file is not None and stop_file.exists():
+            if pending_snap and settle_seconds > 0:
+                time.sleep(settle_seconds)
+                _scan_once()
+            break
+        sleep_until = time.monotonic() + max(0.05, poll_seconds)
+        while time.monotonic() < sleep_until:
+            if stop_file is not None and stop_file.exists():
+                break
+            time.sleep(min(0.5, max(0.0, sleep_until - time.monotonic())))
+    return sorted(uploaded)
+
+
+def _parse_duration_seconds(spec: str) -> int:
+    """Parse an HF Jobs duration string (e.g. '20m', '8h') into positive seconds."""
+    match = DURATION_PATTERN.fullmatch(spec.strip())
+    if match is None:
+        raise SystemExit(f"invalid timeout {spec!r}: expected positive integer with unit s, m, h or d (e.g. '7h', '450m')")
+    value = int(match.group(1))
+    if value <= 0:
+        raise SystemExit(f"timeout must be > 0, got {spec!r}")
+    return value * _DURATION_UNITS[match.group(2)]
+
+
+def _format_timeout_minutes(total_minutes: int) -> str:
+    """Format a positive minute count as 'Nh' when exact hours, else 'Nm'."""
+    if total_minutes <= 0:
+        raise SystemExit(f"computed timeout must be > 0 minutes, got {total_minutes}")
+    if total_minutes % 60 == 0:
+        return f"{total_minutes // 60}h"
+    return f"{total_minutes}m"
+
+
+def resolve_sft_timeout(args: argparse.Namespace) -> str:
+    """Compute an explicit HF Jobs timeout (projected wall time + buffer), never silently defaulting to 4h."""
+    buffer_minutes = int(getattr(args, "timeout_buffer_minutes", DEFAULT_SFT_TIMEOUT_BUFFER_MINUTES))
+    if buffer_minutes < 0:
+        raise SystemExit(f"--timeout_buffer_minutes must be >= 0, got {buffer_minutes}")
+
+    projected_hours = getattr(args, "projected_hours", None)
+    sec_per_step = getattr(args, "sec_per_step", None)
+    max_steps = getattr(args, "max_steps", None)
+
+    projected_minutes: int | None = None
+    if projected_hours is not None:
+        if projected_hours <= 0:
+            raise SystemExit(f"--projected_hours must be > 0, got {projected_hours}")
+        projected_minutes = math.ceil(projected_hours * 60.0)
+    elif sec_per_step is not None:
+        if sec_per_step <= 0:
+            raise SystemExit(f"--sec_per_step must be > 0, got {sec_per_step}")
+        if max_steps is None or max_steps <= 0:
+            raise SystemExit("--sec_per_step requires positive --max_steps to calculate projected wall time")
+        projected_minutes = math.ceil((max_steps * sec_per_step) / 60.0)
+
+    if args.timeout is not None:
+        explicit_seconds = _parse_duration_seconds(args.timeout)
+        if projected_minutes is not None:
+            needed_minutes = projected_minutes + buffer_minutes
+            if explicit_seconds < needed_minutes * 60:
+                raise SystemExit(
+                    f"--timeout {args.timeout!r} is shorter than projected wall time + {buffer_minutes}m buffer "
+                    f"({_format_timeout_minutes(needed_minutes)})"
+                )
+        return args.timeout.strip()
+
+    if args.probe:
+        return SFT_PROBE_TIMEOUT
+
+    if projected_minutes is not None:
+        return _format_timeout_minutes(projected_minutes + buffer_minutes)
+
+    raise SystemExit(
+        "non-probe SFT runs require explicit --timeout, --projected_hours, or (--max_steps and --sec_per_step) "
+        "so long runs never silently fall back to a 4h timeout"
+    )
 
 
 def _py(code: str) -> str:
@@ -647,7 +817,7 @@ def _sft_overrides(args: argparse.Namespace) -> dict[str, Any]:
             overrides[yaml_key] = value
     if args.probe:
         overrides["max_steps"] = args.max_steps if args.max_steps is not None else SFT_PROBE_MAX_STEPS
-        overrides["save_strategy"] = "no"
+        overrides["save_strategy"] = "steps" if args.save_steps is not None else "no"
         overrides["eval_strategy"] = "no"
         overrides["logging_steps"] = 1
     if args.flavor.startswith("rtx") and "attn_implementation" not in overrides:
@@ -656,12 +826,17 @@ def _sft_overrides(args: argparse.Namespace) -> dict[str, Any]:
 
 
 def sft_script(args: argparse.Namespace, run_id: str, config_relpath: str) -> str:
-    """Return the SFT job's bash script: stage code, download & materialize Arrow dataset, train, and publish."""
+    """Return the SFT job's bash script: stage code, materialize Arrow dataset, watch & upload checkpoints live, train, and publish."""
     output_dir = f"{OUTPUT_ROOT}/{run_id}"
     data_root = "/tmp/data"
     arrow_dir = "/tmp/data_arrow"
     resolved_cfg = "/tmp/sft_run.yaml"
     train_log = "/tmp/train.log"
+    watcher_stop = WATCHER_STOP_FILE
+    watcher_log = WATCHER_LOG_FILE
+    poll_seconds = float(getattr(args, "watch_poll_seconds", DEFAULT_WATCH_POLL_SECONDS))
+    settle_seconds = float(getattr(args, "watch_settle_seconds", DEFAULT_WATCH_SETTLE_SECONDS))
+    watch_enabled = not bool(getattr(args, "no_checkpoint_watcher", False))
     subdir = (args.dataset_subdir or "").strip("/")
     data_dir = f"{data_root}/{subdir}" if subdir else data_root
     path_in_repo = (args.path_in_repo if args.path_in_repo is not None else run_id).strip("/")
@@ -669,6 +844,16 @@ def sft_script(args: argparse.Namespace, run_id: str, config_relpath: str) -> st
         f"python -m spacebench_dock.hf_jobs_runner publish --folder {shlex.quote(output_dir)} "
         f"--repo {shlex.quote(args.artifact_repo)} --path_in_repo {shlex.quote(path_in_repo)} "
         f"--repo_type {shlex.quote(args.artifact_repo_type)}"
+    )
+    watch_cmd = (
+        f"python -m spacebench_dock.hf_jobs_runner watch-checkpoints "
+        f"--output_dir {shlex.quote(output_dir)} "
+        f"--repo {shlex.quote(args.artifact_repo)} "
+        f"--path_in_repo {shlex.quote(path_in_repo)} "
+        f"--repo_type {shlex.quote(args.artifact_repo_type)} "
+        f"--poll_seconds {poll_seconds:g} "
+        f"--settle_seconds {settle_seconds:g} "
+        f"--stop_file {shlex.quote(watcher_stop)}"
     )
 
     download_code = (
@@ -698,7 +883,8 @@ def sft_script(args: argparse.Namespace, run_id: str, config_relpath: str) -> st
     collect_logs = (
         f"mkdir -p {shlex.quote(output_dir)}; "
         f"[ -f {shlex.quote(resolved_cfg)} ] && cp {shlex.quote(resolved_cfg)} {shlex.quote(output_dir)}/sft_run.yaml || true; "
-        f"[ -f {shlex.quote(train_log)} ] && cp {shlex.quote(train_log)} {shlex.quote(output_dir)}/train.log || true"
+        f"[ -f {shlex.quote(train_log)} ] && cp {shlex.quote(train_log)} {shlex.quote(output_dir)}/train.log || true; "
+        f"[ -f {shlex.quote(watcher_log)} ] && cp {shlex.quote(watcher_log)} {shlex.quote(output_dir)}/ckpt_watcher.log || true"
     )
     launch_cmd = (
         f"halo launch sft {shlex.quote(resolved_cfg)} -n {int(args.nproc)} --report_to=none "
@@ -708,8 +894,13 @@ def sft_script(args: argparse.Namespace, run_id: str, config_relpath: str) -> st
     lines = [
         "set -euo pipefail",
         "published=0",
+        'watcher_pid=""',
         (
-            f'cleanup() {{ if [ "${{published:-0}}" -eq 0 ]; then {collect_logs}; '
+            f'stop_watcher() {{ if [ -n "${{watcher_pid:-}}" ]; then '
+            f'touch {shlex.quote(watcher_stop)}; wait "$watcher_pid" || true; watcher_pid=""; fi; }}'
+        ),
+        (
+            f'cleanup() {{ stop_watcher; if [ "${{published:-0}}" -eq 0 ]; then {collect_logs}; '
             f'if [ -d {shlex.quote(output_dir)} ] && [ -n "$(ls -A {shlex.quote(output_dir)} 2>/dev/null)" ]; '
             f"then {publish_cmd} || true; fi; fi; }}"
         ),
@@ -717,14 +908,22 @@ def sft_script(args: argparse.Namespace, run_id: str, config_relpath: str) -> st
         "nvidia-smi",
         "df -h /tmp /workspace || true",
         *stage_lines(),
-        f"rm -rf {shlex.quote(output_dir)} && mkdir -p {shlex.quote(data_root)}",
+        f"rm -rf {shlex.quote(output_dir)} {shlex.quote(watcher_stop)} {shlex.quote(watcher_log)} && mkdir -p {shlex.quote(data_root)}",
         _py(download_code),
         (
             f"python -m spacebench_dock.prepare_sft_dataset --output_dir {shlex.quote(data_dir)} "
             f"--materialize_arrow {shlex.quote(arrow_dir)}"
         ),
         _py(patch_cfg_code),
+    ]
+    if watch_enabled:
+        lines += [
+            f"{watch_cmd} > {shlex.quote(watcher_log)} 2>&1 &",
+            "watcher_pid=$!",
+        ]
+    lines += [
         launch_cmd,
+        "stop_watcher",
         collect_logs,
         publish_cmd,
         "published=1",
@@ -736,7 +935,7 @@ def sft_spec(args: argparse.Namespace, run_id: str) -> JobSpec:
     """Return the single-node SFT training (or ``--probe`` throughput) job spec."""
     config_relpath = _sft_config_relpath(args.config)
     image = args.image or (BLACKWELL_IMAGE if args.flavor.startswith("rtx") else HOPPER_IMAGE)
-    timeout = args.timeout or (SFT_PROBE_TIMEOUT if args.probe else "4h")
+    timeout = resolve_sft_timeout(args)
     script = sft_script(args, run_id, config_relpath)
     return JobSpec(
         name=f"{SFT_JOB_NAME_PREFIX}{run_id}",
@@ -782,6 +981,22 @@ def run_check_orphans(args: argparse.Namespace) -> int:
 def run_publish(args: argparse.Namespace) -> int:
     """Upload a run folder to a Hub repo and verify the file sizes."""
     publish(Path(args.folder), args.repo, args.path_in_repo, args.repo_type)
+    return 0
+
+
+def run_watch_checkpoints(args: argparse.Namespace) -> int:
+    """Watch ``--output_dir`` and upload+verify every completed ``checkpoint-*`` directory live."""
+    stop_path = Path(args.stop_file) if args.stop_file else None
+    uploaded = watch_checkpoints(
+        Path(args.output_dir),
+        args.repo,
+        args.path_in_repo,
+        args.repo_type,
+        poll_seconds=args.poll_seconds,
+        settle_seconds=args.settle_seconds,
+        stop_file=stop_path,
+    )
+    print(f"[ckpt-watcher] exiting cleanly; uploaded={uploaded}", flush=True)
     return 0
 
 
@@ -850,7 +1065,46 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     sft.add_argument("--run_id", default=None, help="Run name; defaults to UTC timestamp.")
     sft.add_argument("--flavor", default="h200", help="HF Jobs GPU flavor (e.g. h200, rtx-pro-6000, h200x4).")
     sft.add_argument("--image", default=None, help="Override container image; defaults to Hopper or Blackwell per flavor.")
-    sft.add_argument("--timeout", default=None, help="Job timeout (default: 20m with --probe, else 4h).")
+    sft.add_argument(
+        "--timeout",
+        default=None,
+        help="Explicit job timeout (e.g. '8h', '450m'); required unless --probe or projection flags are set.",
+    )
+    sft.add_argument(
+        "--projected_hours",
+        type=float,
+        default=None,
+        help="Projected wall time in hours; timeout is computed as projected_hours + --timeout_buffer_minutes.",
+    )
+    sft.add_argument(
+        "--sec_per_step",
+        type=float,
+        default=None,
+        help="Measured seconds/step (paired with --max_steps) to compute projected wall time + buffer.",
+    )
+    sft.add_argument(
+        "--timeout_buffer_minutes",
+        type=int,
+        default=DEFAULT_SFT_TIMEOUT_BUFFER_MINUTES,
+        help="Buffer minutes added to projected SFT wall time (default: 60).",
+    )
+    sft.add_argument(
+        "--watch_poll_seconds",
+        type=float,
+        default=DEFAULT_WATCH_POLL_SECONDS,
+        help="Polling interval for live mid-run checkpoint-* uploader (default: 30s).",
+    )
+    sft.add_argument(
+        "--watch_settle_seconds",
+        type=float,
+        default=DEFAULT_WATCH_SETTLE_SECONDS,
+        help="File-stability settle window before uploading a checkpoint-* directory (default: 5s).",
+    )
+    sft.add_argument(
+        "--no_checkpoint_watcher",
+        action="store_true",
+        help="Disable background mid-run checkpoint-* uploader (EXIT trap publish still runs).",
+    )
     sft.add_argument("--nproc", type=int, default=1, help="Number of GPUs passed to halo launch sft -n.")
     sft.add_argument("--probe", action="store_true", help="Short throughput probe (20 steps, no eval/save, 20m timeout).")
     sft.add_argument("--model", default=None, help="Override model_name_or_path in the SFT YAML.")
@@ -874,6 +1128,19 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     upload.add_argument("--path_in_repo", required=True)
     upload.add_argument("--repo_type", default="dataset")
     upload.set_defaults(handler=run_publish)
+
+    watcher = commands.add_parser(
+        "watch-checkpoints",
+        help="Watch an SFT output directory and upload+verify each completed checkpoint-* folder live.",
+    )
+    watcher.add_argument("--output_dir", required=True)
+    watcher.add_argument("--repo", required=True)
+    watcher.add_argument("--path_in_repo", required=True)
+    watcher.add_argument("--repo_type", default="model")
+    watcher.add_argument("--poll_seconds", type=float, default=DEFAULT_WATCH_POLL_SECONDS)
+    watcher.add_argument("--settle_seconds", type=float, default=DEFAULT_WATCH_SETTLE_SECONDS)
+    watcher.add_argument("--stop_file", default=WATCHER_STOP_FILE)
+    watcher.set_defaults(handler=run_watch_checkpoints)
     return parser.parse_args(argv)
 
 

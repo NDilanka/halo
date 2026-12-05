@@ -230,6 +230,7 @@ def prepare_dataset(
     replay_jsonl: str | Path | None = None,
     replay_ratio: float = 0.0,
     max_val_rows: int | None = None,
+    max_train_spacebench_rows: int | None = None,
     check_eval_displays: bool = False,
 ) -> dict[str, Any]:
     """Subsample, flight-split, optionally mix replay, audit, and write ``train.jsonl``/``test.jsonl``/``dataset_meta.json``."""
@@ -296,6 +297,27 @@ def prepare_dataset(
                     train_rows.append(out_row)
                     tier_train_counts[f"tier{tier}"] += 1
 
+    if max_train_spacebench_rows is not None:
+        if max_train_spacebench_rows <= 0:
+            raise ValueError(f"max_train_spacebench_rows must be > 0, got {max_train_spacebench_rows}")
+        if len(train_rows) < max_train_spacebench_rows:
+            raise ValueError(
+                f"max_train_spacebench_rows={max_train_spacebench_rows} exceeds available subsampled rows ({len(train_rows)})"
+            )
+        if len(train_rows) > max_train_spacebench_rows:
+            init_rows = [r for r in train_rows if int(r["turn"]) <= keep_initial_turns]
+            later_rows = [r for r in train_rows if int(r["turn"]) > keep_initial_turns]
+            cap_rng = random.Random(f"{split_seed}:train_cap")
+            if len(init_rows) >= max_train_spacebench_rows:
+                cap_rng.shuffle(init_rows)
+                train_rows = init_rows[:max_train_spacebench_rows]
+            else:
+                cap_rng.shuffle(later_rows)
+                train_rows = init_rows + later_rows[: max_train_spacebench_rows - len(init_rows)]
+            tier_train_counts = defaultdict(int)
+            for row in train_rows:
+                tier_train_counts[f"tier{row['tier']}"] += 1
+
     sb_train_count = len(train_rows)
     replay_count = 0
     if replay_ratio > 0.0 and replay_jsonl is not None:
@@ -345,6 +367,7 @@ def prepare_dataset(
         "stride": stride,
         "keep_initial_turns": keep_initial_turns,
         "val_fraction": val_fraction,
+        "max_train_spacebench_rows": max_train_spacebench_rows,
         "split_seed": split_seed,
         "replay_jsonl": str(replay_jsonl) if replay_jsonl is not None else None,
         "replay_ratio": replay_ratio,
@@ -406,6 +429,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--replay_jsonl", default=None, help="Optional general-capability JSONL with 'messages' field.")
     parser.add_argument("--replay_ratio", type=float, default=0.0, help="Fraction of final train rows from replay.")
     parser.add_argument("--max_val_rows", type=int, default=None, help="Optional cap on held-out val rows (e.g. 400).")
+    parser.add_argument(
+        "--max_train_spacebench_rows",
+        type=int,
+        default=None,
+        help="Optional exact SpaceBench train row target (preserves turns 0..K first, then deterministic sample).",
+    )
     parser.add_argument("--check_eval_displays", action="store_true", help="Check train observations against DEV/TEST displays.")
     parser.add_argument(
         "--materialize_arrow",
@@ -433,6 +462,7 @@ def main(argv: list[str] | None = None) -> int:
         replay_jsonl=args.replay_jsonl,
         replay_ratio=args.replay_ratio,
         max_val_rows=args.max_val_rows,
+        max_train_spacebench_rows=args.max_train_spacebench_rows,
         check_eval_displays=args.check_eval_displays,
     )
     if args.materialize_arrow is not None:

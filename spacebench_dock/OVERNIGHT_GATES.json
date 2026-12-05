@@ -1,0 +1,129 @@
+{
+  "schema_version": 1,
+  "registered_at_utc": "2026-12-05T17:00:00Z",
+  "source_plan": "overnight-master-plan.md (§3.0, §3.1)",
+  "model_id": "Qwen/Qwen3-4B-Instruct-2507",
+  "track": "ft-hf",
+  "contract": {
+    "contract_version": 1,
+    "encoding": "ladder16",
+    "system_instruction": "concise",
+    "system_instruction_sha256": "8ae2b02a09067a76a8410a22149bf54551a3a7db28c3da6083311a465e685422",
+    "history_turns": 4,
+    "max_tokens": 128,
+    "max_turns": 600,
+    "max_length_cutoff_recoveries": 8,
+    "temperature": 0.0,
+    "ffi_library_path": "spacebench_dock/lib/libspacebench_dock_ffi.so",
+    "ffi_library_sha256": "5537cda507f5003ab6449654174c75d1056862bdb7974a4057f0c94c5f097acd"
+  },
+  "budget_usd": {
+    "starting_remaining_usd": 147.0,
+    "planned_total_usd": 98.5,
+    "max_automatic_overnight_spend_usd": 91.5,
+    "held_final_test180_usd": 7.0,
+    "unallocated_contingency_usd": 8.5,
+    "hard_reserve_usd": 40.0,
+    "overshoot_stop_fraction": 0.1,
+    "line_caps_usd": {
+      "A_throughput_probe": 2.0,
+      "B_main_sft": 35.0,
+      "C_checkpoint_evals": 8.0,
+      "D_dagger_round1": 18.0,
+      "E_dagger_round2": 18.0,
+      "F_classical_ablation": 10.5,
+      "G_final_test180_held": 7.0,
+      "grpo": 0.0
+    }
+  },
+  "gates": {
+    "A_throughput_probe": {
+      "select_rtx_pro_6000_min_ratio_vs_h200": 0.7,
+      "h200x4_probe_trigger_projected_hours_gt": 6.5,
+      "h200x4_probe_cap_usd": 0.6,
+      "h200x4_min_per_gpu_scaling": 0.85,
+      "verify_live_ckpt_upload": true
+    },
+    "B_main_sft": {
+      "kill_on_non_finite_loss": true,
+      "kill_on_stalled_log_minutes": 15,
+      "save_steps": 500,
+      "timeout_buffer_minutes": 60
+    },
+    "B25_early_kill_gate": {
+      "checkpoint_min_progress_fraction": 0.25,
+      "eval_suite": "dev-60",
+      "valid_action_rate_min": 0.999,
+      "strict_docks_min": 1,
+      "on_fail": "kill_main_sft_preserve_artifacts_and_diagnose"
+    },
+    "F_classical_ablation": {
+      "requires_pass": [
+        "B25_early_kill_gate"
+      ],
+      "matched_train_rows": 97246,
+      "matched_spacebench_rows": 92384,
+      "matched_replay_rows": 4862,
+      "matched_val_rows": 400,
+      "stop_step": 1500,
+      "eval_suite": "dev-60",
+      "first_line_to_cut_if_budget_tight": true
+    },
+    "C_general_capability_gate": {
+      "paired_eval": true,
+      "benchmarks": {
+        "mmlu_items": 500,
+        "gsm8k_items": 200,
+        "plain_chat_items": 100
+      },
+      "mcnemar_p_min": 0.05,
+      "max_accuracy_drop_pts_exclusive": 3.0,
+      "max_dock_grammar_leaks": 0,
+      "on_fail": "halt_all_further_training_and_escalate_to_wakeup_queue"
+    },
+    "D_dagger_round1": {
+      "requires_pass": [
+        "C_general_capability_gate"
+      ],
+      "eval_suite_for_gate": "dev-180",
+      "eval_reruns": 2,
+      "auto_launch_dev180_strict_rate_min": 0.5,
+      "auto_launch_dev180_strict_rate_max_exclusive": 0.9,
+      "if_ge_0_90": "hold_for_user_optional_polish",
+      "if_lt_0_50": "stop_and_diagnose_without_spending",
+      "rollout_flights": 300,
+      "dagger_seed_range": [
+        40000,
+        40049
+      ],
+      "max_length": 4608,
+      "learning_rate": 5e-05
+    },
+    "E_dagger_round2": {
+      "conditional": true,
+      "requires_pass": [
+        "C_general_capability_gate"
+      ],
+      "launch_if_round1_gain_pts_min": 5.0,
+      "or_launch_if_dev180_strict_rate_lt": 0.95,
+      "require_round1_finished_before_wakeup": true,
+      "dagger_seed_range": [
+        40050,
+        40099
+      ]
+    },
+    "G_final_test180": {
+      "held_for_user_approval": true,
+      "reruns": 2,
+      "budget_usd": 7.0
+    }
+  },
+  "operational_guardrails": {
+    "disk_free_floor_gb": 8.0,
+    "zero_public_git_push": true,
+    "zero_public_hf_flip": true,
+    "zero_merges_to_main": true,
+    "private_git_branch": "origin/work",
+    "private_hf_namespace": "ThecodebtwHGF"
+  }
+}
