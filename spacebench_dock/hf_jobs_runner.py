@@ -332,7 +332,12 @@ def watch_checkpoints(
     return sorted(uploaded)
 
 
-def prepare_warm_start_checkpoint(adapter_dir: Path, output_dir: Path) -> dict[str, Any]:
+def prepare_warm_start_checkpoint(
+    adapter_dir: Path,
+    output_dir: Path,
+    *,
+    train_batch_size: int = 4,
+) -> dict[str, Any]:
     """Stage a clean step-0 PEFT adapter checkpoint for Halo ``restore_adapters`` with fresh optimizer & cosine LR."""
     config_src = adapter_dir / "adapter_config.json"
     if not config_src.is_file():
@@ -361,11 +366,11 @@ def prepare_warm_start_checkpoint(adapter_dir: Path, output_dir: Path) -> dict[s
         "logging_steps": 1,
         "max_steps": 0,
         "num_input_tokens_seen": 0,
-        "num_train_epochs": 0,
+        "num_train_epochs": 1,
         "save_steps": 500,
         "stateful_callbacks": {},
         "total_flos": 0.0,
-        "train_batch_size": None,
+        "train_batch_size": max(1, int(train_batch_size)),
         "trial_name": None,
         "trial_params": None,
     }
@@ -1263,7 +1268,11 @@ def run_watch_checkpoints(args: argparse.Namespace) -> int:
 
 def run_prepare_warm_start(args: argparse.Namespace) -> int:
     """Stage a step-0 PEFT adapter checkpoint for clean warm-start with fresh optimizer & cosine LR."""
-    prepare_warm_start_checkpoint(Path(args.adapter_dir), Path(args.output_dir))
+    prepare_warm_start_checkpoint(
+        Path(args.adapter_dir),
+        Path(args.output_dir),
+        train_batch_size=args.train_batch_size,
+    )
     return 0
 
 
@@ -1459,6 +1468,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     warm.add_argument("--adapter_dir", required=True)
     warm.add_argument("--output_dir", required=True)
+    warm.add_argument("--train_batch_size", type=int, default=4)
     warm.set_defaults(handler=run_prepare_warm_start)
 
     inspect = commands.add_parser(
