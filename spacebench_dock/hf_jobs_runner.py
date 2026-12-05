@@ -150,10 +150,38 @@ def _cancel(job_id: str) -> None:
         print(f"warning: could not cancel job {job_id}: {exc}", file=sys.stderr)
 
 
-def _wait_and_log(job_id: str) -> None:
-    """Wait for ``job_id`` to finish, then print its logs whatever its outcome."""
+def _job_stage(job_id: str) -> str | None:
+    """Return the uppercase HF Jobs stage string, or None if unavailable."""
     try:
-        _hf(["hf", "jobs", "wait", job_id])
+        info = _hub().HfApi().inspect_job(job_id=job_id)
+        stage = getattr(getattr(info, "status", None), "stage", None)
+        return str(stage).upper() if stage is not None else None
+    except (SystemExit, OSError, ValueError, RuntimeError):
+        return None
+
+
+def _wait_and_log(job_id: str) -> None:
+    """Wait for ``job_id`` to finish (surviving transient SSE disconnects), then print its logs."""
+    import time
+
+    terminal = {"COMPLETED", "ERROR", "CANCELED", "FAILED"}
+    try:
+        while True:
+            try:
+                _hf(["hf", "jobs", "wait", job_id])
+            except SystemExit:
+                stage = _job_stage(job_id)
+                if stage is not None and stage not in terminal:
+                    print(f"wait stream interrupted while job {job_id} is {stage}; reattaching...", flush=True)
+                    time.sleep(30)
+                    continue
+                raise
+            stage = _job_stage(job_id)
+            if stage is None or stage in terminal:
+                if stage in {"ERROR", "CANCELED", "FAILED"}:
+                    raise SystemExit(f"job {job_id} ended with stage {stage}")
+                break
+            time.sleep(30)
     finally:
         _print_logs(job_id)
 

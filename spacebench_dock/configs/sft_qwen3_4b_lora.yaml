@@ -31,7 +31,7 @@ gradient_checkpointing_kwargs:
   use_reentrant: false
 learning_rate: 1.0e-04
 lr_scheduler_type: cosine
-warmup_steps: 32
+warmup_steps: 100
 
 max_length: 4096
 packing: false
