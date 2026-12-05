@@ -1,0 +1,6 @@
+source_repo: spacebench
+source_commit: 37142beec795995d1057b3b03f97bb7f37d8b62f
+unstripped_sha256: 4b922056fb029784ec8bae2659068995eb0836d07542240ad0b72354a9095211
+stripped_sha256: bd35d57030b67fd46ede3509aeaf1b463ca0b68f5387d1858adf224031862e01
+stripped_bytes: 559896
+max_glibc: GLIBC_2.34

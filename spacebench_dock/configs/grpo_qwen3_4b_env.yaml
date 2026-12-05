@@ -1,0 +1,74 @@
+# Async Environmental GRPO — Qwen3-4B-Instruct-2507 on SpaceBench Dock.
+# Launch: torchrun --nproc_per_node=N spacebench_dock/train_env_grpo.py spacebench_dock/configs/grpo_qwen3_4b_env.yaml
+
+model_name_or_path: Qwen/Qwen3-4B-Instruct-2507
+attn_implementation: flash_attention_2
+
+environment_type: spacebench_dock
+max_turns: 600
+rewards:
+  - source: environment
+environment_kwargs:
+  encoding: ladder16
+  history_turns: 4
+  max_invalid_actions: 20
+  efficiency_bonus: 0.0
+
+rollout_actor_budget: 64
+rollout_backend: vllm
+rollout_server_url: "http://localhost:8000"
+rollout_group_port: 51216
+rollout_connection_timeout: 120.0
+sync_weights_every_n_steps: 1
+request_timeout: 120.0
+episode_timeout: 1200.0
+max_retries: 3
+retry_base_wait: 1.0
+
+rollout_temperature: 0.7
+rollout_top_p: 0.95
+rollout_max_tokens: 64
+# Qwen3-4B-Instruct-2507 is natively non-thinking (its template has no enable_thinking switch).
+train_on_sampled_tokens: true
+
+dataset:
+- /tmp/spacebench_rl_train.jsonl
+test_size: 0.05
+prompt_field: prompt
+context_fields:
+- tier
+- seed
+
+max_prompt_length: null
+
+num_generations: 4
+beta: 0.01
+num_iterations: 1
+epsilon: 0.2
+scale_rewards: batch
+
+per_device_train_batch_size: 2
+per_device_eval_batch_size: 4
+gradient_accumulation_steps: 8
+num_train_epochs: 1.0
+learning_rate: 5.0e-06
+lr_scheduler_type: cosine
+warmup_steps: 20
+
+gradient_checkpointing_kwargs:
+  use_reentrant: false
+
+output_dir: /tmp/spacebench_checkpoints/grpo-qwen3-4b-env
+eval_strategy: steps
+eval_steps: 100
+save_total_limit: 3
+save_only_model: true
+
+logging_steps: 1
+logging_first_step: true
+report_to: none
+log_completions: true
+num_completions_to_print: 2
+
+use_peft: false
+seed: 42

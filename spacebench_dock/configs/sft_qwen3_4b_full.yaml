@@ -1,0 +1,41 @@
+# SFT (full fine-tune) — Qwen3-4B-Instruct-2507 on SpaceBench Dock sliding-window trajectories.
+# Launch: torchrun --nproc_per_node=N scripts/training/sft.py spacebench_dock/configs/sft_qwen3_4b_full.yaml
+
+model_name_or_path: Qwen/Qwen3-4B-Instruct-2507
+
+dataset:
+- /tmp/spacebench_sft_train.jsonl
+conversation_field: messages
+assistant_message_template: "<|im_start|>assistant\n"
+train_on_completions_only: true
+train_on_last_assistant_only: true
+test_size: 0.01
+
+use_peft: false
+
+per_device_train_batch_size: 2
+per_device_eval_batch_size: 2
+num_train_epochs: 1.0
+gradient_accumulation_steps: 8
+gradient_checkpointing: true
+gradient_checkpointing_kwargs:
+  use_reentrant: false
+learning_rate: 2.0e-05
+lr_scheduler_type: cosine
+warmup_steps: 32
+
+max_length: 4096
+packing: true
+
+output_dir: /tmp/spacebench_checkpoints/sft-qwen3-4b-full
+eval_strategy: steps
+eval_steps: 250
+save_total_limit: 3
+save_only_model: true
+
+logging_steps: 1
+logging_first_step: true
+report_to: none
+
+dataloader_num_workers: 4
+seed: 42

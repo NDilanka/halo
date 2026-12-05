@@ -1,0 +1,51 @@
+# SFT (LoRA) — Qwen3-4B-Instruct-2507 on SpaceBench Dock sliding-window trajectories.
+# Launch: python scripts/training/sft.py spacebench_dock/configs/sft_qwen3_4b_lora.yaml \
+#   --dataset=/path/to/sft_train.jsonl --output_dir=/scratch/sft-qwen3-4b-lora
+
+model_name_or_path: Qwen/Qwen3-4B-Instruct-2507
+
+dataset:
+- /tmp/spacebench_sft_train.jsonl
+conversation_field: messages
+assistant_message_template: "<|im_start|>assistant\n"
+train_on_completions_only: true
+train_on_last_assistant_only: true
+test_size: 0.01
+
+use_peft: true
+lora_r: 64
+lora_alpha: 128
+lora_target_modules:
+- q_proj
+- k_proj
+- v_proj
+- o_proj
+- gate_proj
+- up_proj
+- down_proj
+
+per_device_train_batch_size: 4
+per_device_eval_batch_size: 4
+num_train_epochs: 1.0
+gradient_accumulation_steps: 4
+gradient_checkpointing_kwargs:
+  use_reentrant: false
+learning_rate: 1.0e-04
+lr_scheduler_type: cosine
+warmup_steps: 32
+
+max_length: 4096
+packing: true
+
+output_dir: /tmp/spacebench_checkpoints/sft-qwen3-4b-lora
+eval_strategy: steps
+eval_steps: 250
+save_total_limit: 3
+save_only_model: true
+
+logging_steps: 1
+logging_first_step: true
+report_to: none
+
+dataloader_num_workers: 4
+seed: 42
