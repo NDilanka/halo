@@ -24,9 +24,12 @@ EVAL_HOLD_OUT_SEEDS: frozenset[int] = frozenset(DEV_SEEDS) | frozenset(TEST_SEED
 DEFAULT_HISTORY_TURNS: int = 4
 DEFAULT_MAX_INVALID_ACTIONS: int = 20
 DEFAULT_LIBRARY_PATH: Path = Path(__file__).resolve().parent / "lib" / "libspacebench_dock_ffi.so"
+# Frozen: SFT rows and GRPO prompts are trained on these exact bytes; changing them invalidates any dataset
+# and checkpoint built on them.
 DEFAULT_SYSTEM_INSTRUCTION: str = (
     "Reply with one valid action line only. Do not include explanations, markdown, or extra text."
 )
+SYSTEM_INSTRUCTION_SHA256: str = hashlib.sha256(DEFAULT_SYSTEM_INSTRUCTION.encode("utf-8")).hexdigest()
 
 # Judge draws are seed blocks above every training and eval partition, so training never reads them.
 JUDGE_SEED_BASE: int = 1_000_000

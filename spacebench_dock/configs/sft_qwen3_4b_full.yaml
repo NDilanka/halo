@@ -1,15 +1,15 @@
 # SFT (full fine-tune) — Qwen3-4B-Instruct-2507 on SpaceBench Dock sliding-window trajectories.
-# Launch: torchrun --nproc_per_node=N scripts/training/sft.py spacebench_dock/configs/sft_qwen3_4b_full.yaml
+# Launch: halo launch sft spacebench_dock/configs/sft_qwen3_4b_full.yaml --nproc N
+# dataset is a DatasetDict with train and test splits (spacebench_dock/prepare_sft_dataset.py --materialize_arrow). test_size stays unset:
+# Halo would re-split the train split at random and break the flight-level held-out split.
 
 model_name_or_path: Qwen/Qwen3-4B-Instruct-2507
 
-dataset:
-- /tmp/spacebench_sft_train.jsonl
+dataset: /tmp/spacebench_sft_dataset
 conversation_field: messages
 assistant_message_template: "<|im_start|>assistant\n"
 train_on_completions_only: true
 train_on_last_assistant_only: true
-test_size: 0.01
 
 use_peft: false
 
@@ -30,8 +30,11 @@ packing: true
 output_dir: /tmp/spacebench_checkpoints/sft-qwen3-4b-full
 eval_strategy: steps
 eval_steps: 250
+save_strategy: steps
+save_steps: 250
 save_total_limit: 3
 save_only_model: true
+generate_eval_examples: false
 
 logging_steps: 1
 logging_first_step: true

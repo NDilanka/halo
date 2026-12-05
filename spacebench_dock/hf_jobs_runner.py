@@ -39,6 +39,12 @@ HEALTH_POLL_SECONDS = 5
 HF_TOKEN = "HF_TOKEN"
 EVAL_KEY = "EVAL_API_KEY"
 JOB_NAME_PREFIX = "halo-eval-"
+OUTPUT_ROOT = "/tmp/outputs"
+SFT_JOB_NAME_PREFIX = "halo-sft-"
+JOB_NAME_PREFIXES = (JOB_NAME_PREFIX, SFT_JOB_NAME_PREFIX)
+DEFAULT_SFT_CONFIG = "configs/sft_qwen3_4b_lora.yaml"
+SFT_PROBE_MAX_STEPS = 20
+SFT_PROBE_TIMEOUT = "20m"
 JOB_ID_PATTERN = re.compile(r"\b[0-9a-f]{24}\b")
 
 AUTH_CHECK = """import json, os, urllib.request
@@ -170,11 +176,14 @@ def _hub() -> Any:
 
 def publish(folder: Path, repo: str, path_in_repo: str, repo_type: str) -> None:
     """Upload ``folder`` under ``path_in_repo`` and check each file's size on the Hub."""
+    clean_path = path_in_repo.strip("/")
     api = _hub().HfApi()
-    api.upload_folder(repo_id=repo, repo_type=repo_type, folder_path=str(folder), path_in_repo=path_in_repo)
+    api.upload_folder(repo_id=repo, repo_type=repo_type, folder_path=str(folder), path_in_repo=clean_path or None)
     local = {path.relative_to(folder).as_posix(): path.stat().st_size for path in folder.rglob("*") if path.is_file()}
-    prefix = f"{path_in_repo}/"
-    listing = api.list_repo_tree(repo_id=repo, repo_type=repo_type, path_in_repo=path_in_repo, recursive=True)
+    prefix = f"{clean_path}/" if clean_path else ""
+    listing = api.list_repo_tree(
+        repo_id=repo, repo_type=repo_type, path_in_repo=clean_path or None, recursive=True
+    )
     remote = {item.path.removeprefix(prefix): item.size for item in listing if getattr(item, "size", None) is not None}
     unverified = sorted(name for name, size in local.items() if remote.get(name) != size)
     if unverified:
@@ -500,14 +509,172 @@ def run_eval(args: argparse.Namespace) -> int:
     return 0
 
 
+def _sft_config_relpath(config: str) -> str:
+    """Resolve ``config`` to a path relative to ``spacebench_dock/`` so the staged container finds it."""
+    path = Path(config)
+    candidates = [
+        path if path.is_absolute() else (PACKAGE_DIR / path),
+        PACKAGE_DIR.parent / path,
+    ]
+    for cand in candidates:
+        try:
+            rel = cand.resolve().relative_to(PACKAGE_DIR.resolve())
+        except ValueError:
+            continue
+        if cand.is_file():
+            return rel.as_posix()
+    raise SystemExit(f"SFT config not found inside {PACKAGE_DIR}: {config}")
+
+
+def _sft_overrides(args: argparse.Namespace) -> dict[str, Any]:
+    """Collect explicit SFT YAML overrides, adding probe and Blackwell attention defaults."""
+    overrides: dict[str, Any] = {}
+    scalar_map = (
+        ("model", "model_name_or_path"),
+        ("learning_rate", "learning_rate"),
+        ("max_steps", "max_steps"),
+        ("num_train_epochs", "num_train_epochs"),
+        ("save_steps", "save_steps"),
+        ("per_device_train_batch_size", "per_device_train_batch_size"),
+        ("gradient_accumulation_steps", "gradient_accumulation_steps"),
+        ("max_length", "max_length"),
+        ("attn_implementation", "attn_implementation"),
+    )
+    for cli_name, yaml_key in scalar_map:
+        value = getattr(args, cli_name, None)
+        if value is not None:
+            overrides[yaml_key] = value
+    if args.probe:
+        overrides["max_steps"] = args.max_steps if args.max_steps is not None else SFT_PROBE_MAX_STEPS
+        overrides["save_strategy"] = "no"
+        overrides["eval_strategy"] = "no"
+        overrides["logging_steps"] = 1
+    if args.flavor.startswith("rtx") and "attn_implementation" not in overrides:
+        overrides["attn_implementation"] = "sdpa"
+    return overrides
+
+
+def sft_script(args: argparse.Namespace, run_id: str, config_relpath: str) -> str:
+    """Return the SFT job's bash script: stage code, download & materialize Arrow dataset, train, and publish."""
+    output_dir = f"{OUTPUT_ROOT}/{run_id}"
+    data_root = "/tmp/data"
+    arrow_dir = "/tmp/data_arrow"
+    resolved_cfg = "/tmp/sft_run.yaml"
+    train_log = "/tmp/train.log"
+    subdir = (args.dataset_subdir or "").strip("/")
+    data_dir = f"{data_root}/{subdir}" if subdir else data_root
+    path_in_repo = (args.path_in_repo if args.path_in_repo is not None else run_id).strip("/")
+    publish_cmd = (
+        f"python -m spacebench_dock.hf_jobs_runner publish --folder {shlex.quote(output_dir)} "
+        f"--repo {shlex.quote(args.artifact_repo)} --path_in_repo {shlex.quote(path_in_repo)} "
+        f"--repo_type {shlex.quote(args.artifact_repo_type)}"
+    )
+
+    download_code = (
+        "from huggingface_hub import snapshot_download; "
+        f"kw = dict(repo_id={args.dataset_repo!r}, repo_type={args.dataset_repo_type!r}, local_dir={data_root!r}); "
+        + (f"kw['allow_patterns'] = [{f'{subdir}/*'!r}]; " if subdir else "")
+        + "snapshot_download(**kw)"
+    )
+
+    overrides = _sft_overrides(args)
+    patch_cfg_code = (
+        "import json, pathlib, yaml; "
+        f"cfg = yaml.safe_load(pathlib.Path({f'spacebench_dock/{config_relpath}'!r}).read_text(encoding='utf-8')); "
+        f"cfg['dataset'] = {arrow_dir!r}; "
+        f"cfg['output_dir'] = {output_dir!r}; "
+        "cfg['report_to'] = 'none'; "
+        f"cfg.update({overrides!r}); "
+        f"has_test = (pathlib.Path({data_dir!r}) / 'test.jsonl').is_file() and (pathlib.Path({data_dir!r}) / 'test.jsonl').stat().st_size > 0; "
+        "cfg['eval_strategy'] = 'no' if not has_test else cfg.get('eval_strategy', 'steps'); "
+        "cfg.pop('eval_steps', None) if cfg.get('eval_strategy') == 'no' else None; "
+        "cfg.pop('save_steps', None) if cfg.get('save_strategy') == 'no' else None; "
+        f"out_yaml = yaml.safe_dump(cfg, sort_keys=False); "
+        f"pathlib.Path({resolved_cfg!r}).write_text(out_yaml, encoding='utf-8'); "
+        "print('resolved_sft_config:', json.dumps(cfg, sort_keys=True))"
+    )
+
+    collect_logs = (
+        f"mkdir -p {shlex.quote(output_dir)}; "
+        f"[ -f {shlex.quote(resolved_cfg)} ] && cp {shlex.quote(resolved_cfg)} {shlex.quote(output_dir)}/sft_run.yaml || true; "
+        f"[ -f {shlex.quote(train_log)} ] && cp {shlex.quote(train_log)} {shlex.quote(output_dir)}/train.log || true"
+    )
+    launch_cmd = (
+        f"halo launch sft {shlex.quote(resolved_cfg)} -n {int(args.nproc)} --report_to=none "
+        f"2>&1 | tee {shlex.quote(train_log)}"
+    )
+
+    lines = [
+        "set -euo pipefail",
+        "published=0",
+        (
+            f'cleanup() {{ if [ "${{published:-0}}" -eq 0 ]; then {collect_logs}; '
+            f'if [ -d {shlex.quote(output_dir)} ] && [ -n "$(ls -A {shlex.quote(output_dir)} 2>/dev/null)" ]; '
+            f"then {publish_cmd} || true; fi; fi; }}"
+        ),
+        "trap cleanup EXIT",
+        "nvidia-smi",
+        "df -h /tmp /workspace || true",
+        *stage_lines(),
+        f"rm -rf {shlex.quote(output_dir)} && mkdir -p {shlex.quote(data_root)}",
+        _py(download_code),
+        (
+            f"python -m spacebench_dock.prepare_sft_dataset --output_dir {shlex.quote(data_dir)} "
+            f"--materialize_arrow {shlex.quote(arrow_dir)}"
+        ),
+        _py(patch_cfg_code),
+        launch_cmd,
+        collect_logs,
+        publish_cmd,
+        "published=1",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def sft_spec(args: argparse.Namespace, run_id: str) -> JobSpec:
+    """Return the single-node SFT training (or ``--probe`` throughput) job spec."""
+    config_relpath = _sft_config_relpath(args.config)
+    image = args.image or (BLACKWELL_IMAGE if args.flavor.startswith("rtx") else HOPPER_IMAGE)
+    timeout = args.timeout or (SFT_PROBE_TIMEOUT if args.probe else "4h")
+    script = sft_script(args, run_id, config_relpath)
+    return JobSpec(
+        name=f"{SFT_JOB_NAME_PREFIX}{run_id}",
+        flavor=args.flavor,
+        timeout=timeout,
+        image=image,
+        command=["bash", "-lc", script],
+        secret_names=[HF_TOKEN],
+        env={
+            "HF_HOME": "/tmp/hf",
+            "HF_DATASETS_CACHE": "/tmp/hf/datasets",
+            "TMPDIR": "/tmp",
+            "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True",
+        },
+        volumes=[f"{PACKAGE_DIR}:{CODE_MOUNT}:ro"],
+    )
+
+
+def run_sft(args: argparse.Namespace) -> int:
+    """Submit an SFT (or ``--probe``) job to HF Jobs, wait for it, and print its logs."""
+    prefix = "probe-" if args.probe else ""
+    run_id = args.run_id or f"{prefix}{datetime.now(UTC).strftime('%Y%m%d-%H%M%S')}"
+    spec = sft_spec(args, run_id)
+    if args.dry_run:
+        return _dry_run([spec])
+    env = _resolve_secret_env(spec.secret_names)
+    job_id = submit(spec, env)
+    print(f"sft job {job_id} ({spec.name})", flush=True)
+    _wait_and_log(job_id)
+    return 0
+
 def run_check_orphans(args: argparse.Namespace) -> int:
-    """List the account's eval jobs so a leftover server can be cancelled by id."""
+    """List the account's eval and SFT jobs so a leftover job can be cancelled by id."""
     argv = ["hf", "jobs", "ls"]
     if args.dry_run:
-        print(json.dumps({"argv": argv, "name_filter": JOB_NAME_PREFIX}, indent=2))
+        print(json.dumps({"argv": argv, "name_filters": list(JOB_NAME_PREFIXES)}, indent=2))
         return 0
-    listed = [line for line in _hf(argv).splitlines() if JOB_NAME_PREFIX in line]
-    print("\n".join(listed) if listed else f"no listed job name contains {JOB_NAME_PREFIX!r}")
+    listed = [line for line in _hf(argv).splitlines() if any(p in line for p in JOB_NAME_PREFIXES)]
+    print("\n".join(listed) if listed else f"no listed job name matches {JOB_NAME_PREFIXES!r}")
     return 0
 
 
@@ -555,7 +722,32 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     evaluate.add_argument("--dry-run", action="store_true", help="Print both job specs as JSON and submit nothing.")
     evaluate.set_defaults(handler=run_eval)
 
-    orphans = commands.add_parser("check-orphans", help="List eval jobs on the account for manual cancellation.")
+    sft = commands.add_parser("sft", help="Run a Halo SFT training (or --probe throughput) job on HF Jobs.")
+    sft.add_argument("--dataset_repo", required=True, help="HF Hub repo containing train.jsonl (and optional test.jsonl).")
+    sft.add_argument("--dataset_subdir", default="", help="Optional subdirectory inside --dataset_repo.")
+    sft.add_argument("--dataset_repo_type", default="dataset", help="Hub repo type of --dataset_repo.")
+    sft.add_argument("--config", default=DEFAULT_SFT_CONFIG, help="Base SFT YAML under spacebench_dock/.")
+    sft.add_argument("--artifact_repo", required=True, help="Hub repo that receives checkpoints and train.log.")
+    sft.add_argument("--artifact_repo_type", default="model", help="Hub repo type of --artifact_repo.")
+    sft.add_argument("--path_in_repo", default=None, help="Destination path inside --artifact_repo (default: run_id).")
+    sft.add_argument("--run_id", default=None, help="Run name; defaults to UTC timestamp.")
+    sft.add_argument("--flavor", default="h200", help="HF Jobs GPU flavor (e.g. h200, rtx-pro-6000, h200x4).")
+    sft.add_argument("--image", default=None, help="Override container image; defaults to Hopper or Blackwell per flavor.")
+    sft.add_argument("--timeout", default=None, help="Job timeout (default: 20m with --probe, else 4h).")
+    sft.add_argument("--nproc", type=int, default=1, help="Number of GPUs passed to halo launch sft -n.")
+    sft.add_argument("--probe", action="store_true", help="Short throughput probe (20 steps, no eval/save, 20m timeout).")
+    sft.add_argument("--model", default=None, help="Override model_name_or_path in the SFT YAML.")
+    sft.add_argument("--learning_rate", type=float, default=None, help="Override learning_rate.")
+    sft.add_argument("--max_steps", type=int, default=None, help="Override max_steps.")
+    sft.add_argument("--num_train_epochs", type=float, default=None, help="Override num_train_epochs.")
+    sft.add_argument("--save_steps", type=int, default=None, help="Override save_steps.")
+    sft.add_argument("--per_device_train_batch_size", type=int, default=None, help="Override per_device_train_batch_size.")
+    sft.add_argument("--gradient_accumulation_steps", type=int, default=None, help="Override gradient_accumulation_steps.")
+    sft.add_argument("--max_length", type=int, default=None, help="Override max_length.")
+    sft.add_argument("--attn_implementation", default=None, help="Override attn_implementation (auto sdpa on rtx*).")
+    sft.add_argument("--dry-run", action="store_true", help="Print the job spec as JSON and submit nothing.")
+    sft.set_defaults(handler=run_sft)
+    orphans = commands.add_parser("check-orphans", help="List eval and SFT jobs on the account for manual cancellation.")
     orphans.add_argument("--dry-run", action="store_true")
     orphans.set_defaults(handler=run_check_orphans)
 

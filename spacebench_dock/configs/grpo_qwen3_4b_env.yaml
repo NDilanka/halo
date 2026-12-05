@@ -11,6 +11,7 @@ rewards:
 environment_kwargs:
   encoding: ladder16
   history_turns: 4
+  system_instruction: concise
   max_invalid_actions: 20
   efficiency_bonus: 0.0
   max_length_cutoff_recoveries: 8
