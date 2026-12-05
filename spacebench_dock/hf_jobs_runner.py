@@ -314,6 +314,25 @@ def _resolve_expose_url(server_job_id: str) -> str:
     return expose_url(server_job_id)
 
 
+def _safe_slug(name: str) -> str:
+    return re.sub(r"[^A-Za-z0-9._-]+", "_", name).strip("_") or "model"
+
+
+def _parse_lora_modules(specs: list[str] | None) -> list[tuple[str, str]]:
+    """Parse ``alias=relpath`` LoRA module specs."""
+    parsed: list[tuple[str, str]] = []
+    for item in specs or []:
+        if "=" not in item:
+            raise SystemExit(f"--lora_modules entry must be alias=relpath, got {item!r}")
+        alias, rel = item.split("=", 1)
+        alias = alias.strip()
+        rel = rel.strip().strip("/")
+        if not alias:
+            raise SystemExit(f"empty alias in --lora_modules entry {item!r}")
+        parsed.append((alias, rel))
+    return parsed
+
+
 def client_script(
     arms: list[Arm],
     *,
@@ -322,6 +341,9 @@ def client_script(
     artifact_repo: str,
     repo_type: str,
     transport: str = "expose",
+    eval_models: list[str] | None = None,
+    kill_gate_first_model: bool = False,
+    general_cap_models: list[str] | None = None,
 ) -> str:
     """Return the client job's bash script: stage the code, wait for the server, then run and publish each arm."""
     run_dir = f"{RUN_ROOT}/{run_id}"
@@ -355,15 +377,41 @@ def client_script(
         f"{auth_curl} >/dev/null",
         "failed=0",
     ]
-    for arm in arms:
-        base = f"{run_dir}/{arm.name}"
+    models_to_eval = list(eval_models) if eval_models else [model]
+    multi = len(models_to_eval) > 1
+    for m_idx, target_model in enumerate(models_to_eval):
+        prefix = f"{_safe_slug(target_model)}_" if multi else ""
+        first_report: str | None = None
+        for arm in arms:
+            base = f"{run_dir}/{prefix}{arm.name}"
+            if first_report is None:
+                first_report = f"{base}.report.json"
+            lines += [
+                f"arm_rc=0; {_evaluate_line(arm, target_model, f'{base}.jsonl', f'{base}.report.json')} || arm_rc=$?",
+                f"if [ -f {base}.jsonl ]; then "
+                f"python -m spacebench_dock.analyze_trajectories {base}.jsonl "
+                f"--json_out {base}.analysis.json > {base}.analysis.txt && cat {base}.analysis.txt; fi",
+                publish_cmd,
+                'if [ "$arm_rc" -ne 0 ]; then failed=1; fi',
+            ]
+        if kill_gate_first_model and m_idx == 0 and first_report is not None:
+            gate_code = (
+                "import json, pathlib, sys; "
+                f"r = json.loads(pathlib.Path({first_report!r}).read_text()); "
+                "ov = r['model_summary']['overall']; "
+                "valid_rate = ov['total_turns'] / max(1, ov['total_completions']); "
+                "ok = ov['strict_count'] > 0 and valid_rate >= 0.999; "
+                "print(f'kill_gate: strict={ov[\"strict_count\"]}/{ov[\"flights\"]} valid_rate={valid_rate:.5f} pass={ok}'); "
+                "sys.exit(0 if ok else 2)"
+            )
+            lines.append(_py(gate_code))
+    for g_model in general_cap_models or []:
+        g_out = f"{run_dir}/gencap_{_safe_slug(g_model)}.json"
         lines += [
-            f"arm_rc=0; {_evaluate_line(arm, model, f'{base}.jsonl', f'{base}.report.json')} || arm_rc=$?",
-            f"if [ -f {base}.jsonl ]; then "
-            f"python -m spacebench_dock.analyze_trajectories {base}.jsonl "
-            f"--json_out {base}.analysis.json > {base}.analysis.txt && cat {base}.analysis.txt; fi",
+            f'g_rc=0; python -m spacebench_dock.eval_general_cap --base_url "$BASE_URL" '
+            f"--model {shlex.quote(g_model)} --report_json {shlex.quote(g_out)} || g_rc=$?",
             publish_cmd,
-            'if [ "$arm_rc" -ne 0 ]; then failed=1; fi',
+            'if [ "$g_rc" -ne 0 ]; then failed=1; fi',
         ]
     lines.append('exit "$failed"')
     return "\n".join(lines) + "\n"
@@ -372,6 +420,13 @@ def client_script(
 def server_spec(args: argparse.Namespace, run_id: str, group: str) -> JobSpec:
     """Return the vLLM server job, reached via private ``--expose`` or ``--network-group``."""
     transport = getattr(args, "transport", "expose")
+    lora_repo = getattr(args, "lora_repo", None)
+    lora_repo_type = getattr(args, "lora_repo_type", "model")
+    lora_modules = _parse_lora_modules(getattr(args, "lora_modules", None))
+    max_lora_rank = int(getattr(args, "max_lora_rank", 64))
+    if lora_modules and not lora_repo:
+        raise SystemExit("--lora_repo is required when --lora_modules is set")
+
     serve_parts = [
         "vllm",
         "serve",
@@ -390,14 +445,29 @@ def server_spec(args: argparse.Namespace, run_id: str, group: str) -> JobSpec:
         "--generation-config",
         "vllm",
     ]
+    pre_cmds: list[str] = ["set -euo pipefail"]
+    if lora_modules and lora_repo:
+        adapter_root = "/tmp/adapters"
+        patterns = [f"{rel}/*" if rel and rel != "." else "*" for _, rel in lora_modules]
+        dl_code = (
+            "from huggingface_hub import snapshot_download; "
+            f"snapshot_download(repo_id={lora_repo!r}, repo_type={lora_repo_type!r}, "
+            f"local_dir={adapter_root!r}, allow_patterns={patterns!r})"
+        )
+        pre_cmds += [f"mkdir -p {adapter_root}", _py(dl_code)]
+        serve_parts += ["--enable-lora", "--max-lora-rank", str(max_lora_rank), "--lora-modules"]
+        for alias, rel in lora_modules:
+            local_path = f"{adapter_root}/{rel}" if rel and rel != "." else adapter_root
+            serve_parts.append(shlex.quote(f"{alias}={local_path}"))
     if transport == "network-group":
         serve_parts += ["--api-key", '"$EVAL_API_KEY"']
+    cmd_str = "\n".join([*pre_cmds, "exec " + " ".join(serve_parts)]) if len(pre_cmds) > 1 else " ".join(serve_parts)
     return JobSpec(
         name=f"{JOB_NAME_PREFIX}vllm-{run_id}",
         flavor=args.server_flavor,
         timeout=args.server_timeout,
         image=VLLM_IMAGE,
-        command=["bash", "-lc", " ".join(serve_parts)],
+        command=["bash", "-lc", cmd_str],
         secret_names=[HF_TOKEN, EVAL_KEY] if transport == "network-group" else [HF_TOKEN],
         env={"VLLM_SERVER_DEV_MODE": "0", "HF_HOME": "/tmp/hf"},
         expose_ports=[SERVER_PORT] if transport == "expose" else [],
@@ -425,6 +495,9 @@ def client_spec(
         artifact_repo=artifact_repo,
         repo_type=args.repo_type,
         transport=transport,
+        eval_models=getattr(args, "eval_models", None),
+        kill_gate_first_model=bool(getattr(args, "kill_gate_first_model", False)),
+        general_cap_models=getattr(args, "general_cap_models", None),
     )
     client_env = {"SERVER_JOB_ID": server_job_id}
     if transport == "expose":
@@ -714,6 +787,22 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         choices=TRANSPORTS,
         default="expose",
         help="How the client reaches vLLM: private --expose proxy (cross-cluster) or --network-group.",
+    )
+    evaluate.add_argument("--lora_repo", default=None, help="Optional HF Hub repo containing LoRA adapter subfolders.")
+    evaluate.add_argument("--lora_repo_type", default="model", help="Hub repo type of --lora_repo.")
+    evaluate.add_argument("--lora_modules", nargs="+", default=None, help="LoRA modules as alias=relpath entries.")
+    evaluate.add_argument("--max_lora_rank", type=int, default=64, help="vLLM --max-lora-rank when serving LoRA.")
+    evaluate.add_argument("--eval_models", nargs="+", default=None, help="Model/adapter names to evaluate (default: --model).")
+    evaluate.add_argument(
+        "--kill_gate_first_model",
+        action="store_true",
+        help="Abort remaining models if first evaluated model fails strict>0 and valid>=99.9%%.",
+    )
+    evaluate.add_argument(
+        "--general_cap_models",
+        nargs="+",
+        default=None,
+        help="Run eval_general_cap (MMLU/GSM8K/chat) for each listed model/adapter.",
     )
     evaluate.add_argument("--server_flavor", default="h200")
     evaluate.add_argument("--server_timeout", default="2h")
