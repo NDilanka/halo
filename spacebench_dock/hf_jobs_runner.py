@@ -12,9 +12,11 @@ import importlib
 import json
 import math
 import os
+import random
 import re
 import secrets
 import shlex
+import shutil
 import subprocess
 import sys
 import time
@@ -54,6 +56,10 @@ DEFAULT_WATCH_POLL_SECONDS = 30.0
 DEFAULT_WATCH_SETTLE_SECONDS = 5.0
 WATCHER_STOP_FILE = "/tmp/sft_ckpt_watcher.stop"
 WATCHER_LOG_FILE = "/tmp/sft_ckpt_watcher.log"
+WARM_START_RAW_DIR = "/tmp/warm_adapter_raw"
+WARM_START_CKPT_DIR = "/tmp/warm_adapter_ckpt"
+DEFAULT_PROBE_INSPECT_ROWS = 2000
+ADAPTER_WEIGHT_FILES = ("adapter_model.safetensors", "adapter_model.bin")
 DURATION_PATTERN = re.compile(r"^(\d+)([smhd])$")
 _DURATION_UNITS = {"s": 1, "m": 60, "h": 3600, "d": 86400}
 JOB_ID_PATTERN = re.compile(r"\b[0-9a-f]{24}\b")
@@ -326,6 +332,202 @@ def watch_checkpoints(
     return sorted(uploaded)
 
 
+def prepare_warm_start_checkpoint(adapter_dir: Path, output_dir: Path) -> dict[str, Any]:
+    """Stage a clean step-0 PEFT adapter checkpoint for Halo ``restore_adapters`` with fresh optimizer & cosine LR."""
+    config_src = adapter_dir / "adapter_config.json"
+    if not config_src.is_file():
+        raise SystemExit(f"warm-start adapter_config.json not found in {adapter_dir}")
+    weight_src = next((adapter_dir / name for name in ADAPTER_WEIGHT_FILES if (adapter_dir / name).is_file()), None)
+    if weight_src is None:
+        raise SystemExit(f"warm-start adapter weights ({ADAPTER_WEIGHT_FILES}) not found in {adapter_dir}")
+
+    if output_dir.exists():
+        shutil.rmtree(output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(config_src, output_dir / config_src.name)
+    shutil.copy2(weight_src, output_dir / weight_src.name)
+
+    trainer_state = {
+        "best_global_step": None,
+        "best_metric": None,
+        "best_model_checkpoint": None,
+        "epoch": 0.0,
+        "eval_steps": 500,
+        "global_step": 0,
+        "is_hyper_param_search": False,
+        "is_local_process_zero": True,
+        "is_world_process_zero": True,
+        "log_history": [],
+        "logging_steps": 1,
+        "max_steps": 0,
+        "num_input_tokens_seen": 0,
+        "num_train_epochs": 0,
+        "save_steps": 500,
+        "stateful_callbacks": {},
+        "total_flos": 0.0,
+        "train_batch_size": None,
+        "trial_name": None,
+        "trial_params": None,
+    }
+    (output_dir / CHECKPOINT_READY_MARKER).write_text(json.dumps(trainer_state, indent=2) + "\n", encoding="utf-8")
+
+    cfg = json.loads(config_src.read_text(encoding="utf-8"))
+    summary = {
+        "adapter_dir": str(adapter_dir),
+        "output_dir": str(output_dir),
+        "weight_file": weight_src.name,
+        "weight_bytes": weight_src.stat().st_size,
+        "base_model_name_or_path": cfg.get("base_model_name_or_path"),
+        "r": cfg.get("r"),
+        "lora_alpha": cfg.get("lora_alpha"),
+        "target_modules": cfg.get("target_modules"),
+    }
+    print("warm_start_checkpoint_prepared:", json.dumps(summary, sort_keys=True), flush=True)
+    return summary
+
+
+def inspect_sft_collator(
+    data_dir: Path,
+    config_path: Path,
+    *,
+    sample_rows: int = DEFAULT_PROBE_INSPECT_ROWS,
+) -> dict[str, Any]:
+    """Inspect real Halo ``DataCollatorForCompletionOnlyLM`` span counts and SpaceBench vs replay unmasked token share."""
+    yaml_mod = importlib.import_module("yaml")
+    transformers_mod = importlib.import_module("transformers")
+    padded_mod = importlib.import_module("halo.data.collators.padded")
+    spans_mod = importlib.import_module("halo.data.completion_spans")
+    markers_mod = importlib.import_module("halo.data.turn_markers")
+    window_mod = importlib.import_module("spacebench_dock.window")
+
+    cfg = yaml_mod.safe_load(config_path.read_text(encoding="utf-8"))
+    model_id = cfg["model_name_or_path"]
+    template = cfg["assistant_message_template"]
+    last_only = bool(cfg.get("train_on_last_assistant_only", False))
+    max_length = int(cfg.get("max_length", 4096))
+
+    tokenizer = transformers_mod.AutoTokenizer.from_pretrained(model_id)
+    if tokenizer.pad_token is None:
+        tokenizer.pad_token = tokenizer.eos_token
+    response_ids = markers_mod.tokenize_response_template(template, tokenizer)
+    eos_ids = markers_mod.resolve_eos_token_ids(tokenizer)
+    span_bounds = spans_mod.resolve_span_bounds(tokenizer, response_ids, eos_ids)
+    collator = padded_mod.DataCollatorForCompletionOnlyLM(
+        response_prompt_template=template,
+        tokenizer=tokenizer,
+        train_on_last_assistant_only=last_only,
+        eos_token_ids=eos_ids,
+    )
+
+    train_file = data_dir / "train.jsonl"
+    if not train_file.is_file():
+        raise SystemExit(f"inspect-collator expected {train_file}")
+
+    sb_spans: list[int] = []
+    sb_tokens: list[int] = []
+    replay_tokens: list[int] = []
+    zero_label_rows = 0
+    truncated_rows = 0
+    rows_inspected = 0
+
+    rng = random.Random(42)
+    sampled_lines: list[str] = []
+    total_train_rows = 0
+    with open(train_file, encoding="utf-8") as fh:
+        for raw_line in fh:
+            if not raw_line.strip():
+                continue
+            total_train_rows += 1
+            if sample_rows <= 0 or len(sampled_lines) < sample_rows:
+                sampled_lines.append(raw_line)
+            else:
+                slot = rng.randrange(total_train_rows)
+                if slot < sample_rows:
+                    sampled_lines[slot] = raw_line
+
+    for line in sampled_lines:
+        row = json.loads(line)
+        messages = row["messages"]
+        rendered = tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=False)
+        full_ids = tokenizer(rendered, add_special_tokens=False)["input_ids"]
+        if len(full_ids) > max_length:
+            truncated_rows += 1
+            ids = full_ids[:max_length]
+        else:
+            ids = full_ids
+
+        starts, ends = spans_mod.resolve_completion_spans(
+            ids,
+            response_ids,
+            eos_ids,
+            train_on_last_assistant_only=last_only,
+            span_bounds=span_bounds,
+            **spans_mod.PADDED_SPAN_POLICY,
+        )
+        valid_spans = sum(1 for end in ends if end != -1)
+        batch = collator([{"input_ids": ids, "attention_mask": [1] * len(ids)}])
+        unmasked = int((batch["labels"][0] != -100).sum().item())
+        if unmasked == 0:
+            zero_label_rows += 1
+
+        src = str(row.get("source") or "").lower()
+        if src == "replay":
+            is_replay = True
+        elif src:
+            is_replay = False
+        else:
+            first = messages[0] if messages else {}
+            is_replay = not (
+                first.get("role") == "system" and window_mod.DEFAULT_SYSTEM_INSTRUCTION in str(first.get("content") or "")
+            )
+
+        if is_replay:
+            replay_tokens.append(unmasked)
+        else:
+            sb_spans.append(valid_spans)
+            sb_tokens.append(unmasked)
+
+        rows_inspected += 1
+
+    sb_total = sum(sb_tokens)
+    rep_total = sum(replay_tokens)
+    all_total = max(1, sb_total + rep_total)
+    span_hist: dict[str, int] = {}
+    for count in sb_spans:
+        key = str(count)
+        span_hist[key] = span_hist.get(key, 0) + 1
+
+    summary = {
+        "train_on_last_assistant_only": last_only,
+        "total_train_rows": total_train_rows,
+        "rows_inspected": rows_inspected,
+        "spacebench_rows": len(sb_tokens),
+        "replay_rows": len(replay_tokens),
+        "zero_label_rows": zero_label_rows,
+        "truncated_rows": truncated_rows,
+        "spacebench_spans_mean": round(sum(sb_spans) / max(1, len(sb_spans)), 3),
+        "spacebench_spans_min": min(sb_spans) if sb_spans else 0,
+        "spacebench_spans_max": max(sb_spans) if sb_spans else 0,
+        "spacebench_spans_hist": dict(sorted(span_hist.items(), key=lambda kv: int(kv[0]))),
+        "spacebench_unmasked_tokens_mean": round(sb_total / max(1, len(sb_tokens)), 2),
+        "spacebench_unmasked_tokens_min": min(sb_tokens) if sb_tokens else 0,
+        "spacebench_unmasked_tokens_max": max(sb_tokens) if sb_tokens else 0,
+        "replay_unmasked_tokens_mean": round(rep_total / max(1, len(replay_tokens)), 2) if replay_tokens else 0.0,
+        "spacebench_unmasked_tokens_total": sb_total,
+        "replay_unmasked_tokens_total": rep_total,
+        "spacebench_loss_token_share": round(sb_total / all_total, 4),
+        "replay_loss_token_share": round(rep_total / all_total, 4),
+    }
+    print("collator_probe_summary:", json.dumps(summary, sort_keys=True), flush=True)
+    if zero_label_rows > 0:
+        raise SystemExit(f"inspect-collator found {zero_label_rows} zero-label row(s) in {rows_inspected} sampled rows")
+    if not last_only and sb_spans and max(sb_spans) < 2:
+        raise SystemExit(
+            f"train_on_last_assistant_only=False but max SpaceBench spans/row was {max(sb_spans)} (< 2)"
+        )
+    return summary
+
+
 def _parse_duration_seconds(spec: str) -> int:
     """Parse an HF Jobs duration string (e.g. '20m', '8h') into positive seconds."""
     match = DURATION_PATTERN.fullmatch(spec.strip())
@@ -541,6 +743,8 @@ def client_script(
     transport: str = "expose",
     eval_models: list[str] | None = None,
     kill_gate_first_model: bool = False,
+    kill_gate_min_strict: int = 1,
+    kill_gate_min_holds: int | None = None,
     general_cap_models: list[str] | None = None,
 ) -> str:
     """Return the client job's bash script: stage the code, wait for the server, then run and publish each arm."""
@@ -580,10 +784,12 @@ def client_script(
     for m_idx, target_model in enumerate(models_to_eval):
         prefix = f"{_safe_slug(target_model)}_" if multi else ""
         first_report: str | None = None
+        first_traj: str | None = None
         for arm in arms:
             base = f"{run_dir}/{prefix}{arm.name}"
             if first_report is None:
                 first_report = f"{base}.report.json"
+                first_traj = f"{base}.jsonl"
             lines += [
                 f"arm_rc=0; {_evaluate_line(arm, target_model, f'{base}.jsonl', f'{base}.report.json')} || arm_rc=$?",
                 f"if [ -f {base}.jsonl ]; then "
@@ -592,14 +798,19 @@ def client_script(
                 publish_cmd,
                 'if [ "$arm_rc" -ne 0 ]; then failed=1; fi',
             ]
-        if kill_gate_first_model and m_idx == 0 and first_report is not None:
+        if kill_gate_first_model and m_idx == 0 and first_report is not None and first_traj is not None:
             gate_code = (
                 "import json, pathlib, sys; "
                 f"r = json.loads(pathlib.Path({first_report!r}).read_text()); "
                 "ov = r['model_summary']['overall']; "
                 "valid_rate = ov['total_turns'] / max(1, ov['total_completions']); "
-                "ok = ov['strict_count'] > 0 and valid_rate >= 0.999; "
-                "print(f'kill_gate: strict={ov[\"strict_count\"]}/{ov[\"flights\"]} valid_rate={valid_rate:.5f} pass={ok}'); "
+                f"traj_p = pathlib.Path({first_traj!r}); "
+                "holds_ge1 = sum(1 for ln in traj_p.read_text().splitlines() if ln.strip() and (json.loads(ln).get('holds_completed') or 0) >= 1) if traj_p.is_file() else 0; "
+                f"min_strict = {int(kill_gate_min_strict)!r}; "
+                f"min_holds = {kill_gate_min_holds!r}; "
+                "perf_ok = ov['strict_count'] >= min_strict or (min_holds is not None and holds_ge1 >= min_holds); "
+                "ok = perf_ok and valid_rate >= 0.999; "
+                "print(f'kill_gate: strict={ov[\"strict_count\"]}/{ov[\"flights\"]} holds_ge1={holds_ge1}/{ov[\"flights\"]} valid_rate={valid_rate:.5f} pass={ok}'); "
                 "sys.exit(0 if ok else 2)"
             )
             lines.append(_py(gate_code))
@@ -695,6 +906,8 @@ def client_spec(
         transport=transport,
         eval_models=getattr(args, "eval_models", None),
         kill_gate_first_model=bool(getattr(args, "kill_gate_first_model", False)),
+        kill_gate_min_strict=int(getattr(args, "kill_gate_min_strict", 1)),
+        kill_gate_min_holds=getattr(args, "kill_gate_min_holds", None),
         general_cap_models=getattr(args, "general_cap_models", None),
     )
     client_env = {"SERVER_JOB_ID": server_job_id}
@@ -806,6 +1019,9 @@ def _sft_overrides(args: argparse.Namespace) -> dict[str, Any]:
         ("max_steps", "max_steps"),
         ("num_train_epochs", "num_train_epochs"),
         ("save_steps", "save_steps"),
+        ("eval_steps", "eval_steps"),
+        ("warmup_steps", "warmup_steps"),
+        ("save_total_limit", "save_total_limit"),
         ("per_device_train_batch_size", "per_device_train_batch_size"),
         ("gradient_accumulation_steps", "gradient_accumulation_steps"),
         ("max_length", "max_length"),
@@ -815,6 +1031,9 @@ def _sft_overrides(args: argparse.Namespace) -> dict[str, Any]:
         value = getattr(args, cli_name, None)
         if value is not None:
             overrides[yaml_key] = value
+    last_only = getattr(args, "train_on_last_assistant_only", None)
+    if last_only is not None:
+        overrides["train_on_last_assistant_only"] = last_only == "true" if isinstance(last_only, str) else bool(last_only)
     if args.probe:
         overrides["max_steps"] = args.max_steps if args.max_steps is not None else SFT_PROBE_MAX_STEPS
         overrides["save_strategy"] = "steps" if args.save_steps is not None else "no"
@@ -863,7 +1082,46 @@ def sft_script(args: argparse.Namespace, run_id: str, config_relpath: str) -> st
         + "snapshot_download(**kw)"
     )
 
+    warm_repo = getattr(args, "warm_start_repo", None)
+    warm_subdir = (getattr(args, "warm_start_subdir", "") or "").strip("/")
+    warm_repo_type = getattr(args, "warm_start_repo_type", "model")
+    if warm_subdir and not warm_repo:
+        raise SystemExit("--warm_start_repo is required when --warm_start_subdir is set")
+
     overrides = _sft_overrides(args)
+    if warm_repo:
+        overrides["resume_from_checkpoint"] = WARM_START_CKPT_DIR
+
+    warm_lines: list[str] = []
+    if warm_repo:
+        warm_src_dir = f"{WARM_START_RAW_DIR}/{warm_subdir}" if warm_subdir else WARM_START_RAW_DIR
+        warm_dl_code = (
+            "from huggingface_hub import snapshot_download; "
+            f"kw = dict(repo_id={warm_repo!r}, repo_type={warm_repo_type!r}, local_dir={WARM_START_RAW_DIR!r}); "
+            + (f"kw['allow_patterns'] = [{f'{warm_subdir}/*'!r}]; " if warm_subdir else "")
+            + "snapshot_download(**kw)"
+        )
+        warm_lines = [
+            f"rm -rf {shlex.quote(WARM_START_RAW_DIR)} {shlex.quote(WARM_START_CKPT_DIR)} && mkdir -p {shlex.quote(WARM_START_RAW_DIR)}",
+            _py(warm_dl_code),
+            (
+                f"python -m spacebench_dock.hf_jobs_runner prepare-warm-start "
+                f"--adapter_dir {shlex.quote(warm_src_dir)} --output_dir {shlex.quote(WARM_START_CKPT_DIR)}"
+            ),
+        ]
+
+    inspect_rows_arg = getattr(args, "inspect_collator_rows", None)
+    inspect_rows = int(inspect_rows_arg) if inspect_rows_arg is not None else (DEFAULT_PROBE_INSPECT_ROWS if args.probe else 0)
+    inspect_lines: list[str] = []
+    if inspect_rows > 0:
+        inspect_lines = [
+            (
+                f"python -m spacebench_dock.hf_jobs_runner inspect-collator "
+                f"--data_dir {shlex.quote(data_dir)} --config {shlex.quote(resolved_cfg)} "
+                f"--sample_rows {inspect_rows}"
+            )
+        ]
+
     patch_cfg_code = (
         "import json, pathlib, yaml; "
         f"cfg = yaml.safe_load(pathlib.Path({f'spacebench_dock/{config_relpath}'!r}).read_text(encoding='utf-8')); "
@@ -914,7 +1172,9 @@ def sft_script(args: argparse.Namespace, run_id: str, config_relpath: str) -> st
             f"python -m spacebench_dock.prepare_sft_dataset --output_dir {shlex.quote(data_dir)} "
             f"--materialize_arrow {shlex.quote(arrow_dir)}"
         ),
+        *warm_lines,
         _py(patch_cfg_code),
+        *inspect_lines,
     ]
     if watch_enabled:
         lines += [
@@ -924,6 +1184,7 @@ def sft_script(args: argparse.Namespace, run_id: str, config_relpath: str) -> st
     lines += [
         launch_cmd,
         "stop_watcher",
+        f"[ -f {shlex.quote(watcher_log)} ] && cat {shlex.quote(watcher_log)} || true",
         collect_logs,
         publish_cmd,
         "published=1",
@@ -1000,6 +1261,18 @@ def run_watch_checkpoints(args: argparse.Namespace) -> int:
     return 0
 
 
+def run_prepare_warm_start(args: argparse.Namespace) -> int:
+    """Stage a step-0 PEFT adapter checkpoint for clean warm-start with fresh optimizer & cosine LR."""
+    prepare_warm_start_checkpoint(Path(args.adapter_dir), Path(args.output_dir))
+    return 0
+
+
+def run_inspect_collator(args: argparse.Namespace) -> int:
+    """Inspect Halo DataCollatorForCompletionOnlyLM spans and SpaceBench vs replay unmasked token share."""
+    inspect_sft_collator(Path(args.data_dir), Path(args.config), sample_rows=args.sample_rows)
+    return 0
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     """Parse the command line."""
     parser = argparse.ArgumentParser(description="Submit SpaceBench Dock jobs to Hugging Face Jobs.")
@@ -1039,7 +1312,19 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     evaluate.add_argument(
         "--kill_gate_first_model",
         action="store_true",
-        help="Abort remaining models if first evaluated model fails strict>0 and valid>=99.9%%.",
+        help="Abort remaining models if first evaluated model fails kill-gate strict/holds and valid>=99.9%%.",
+    )
+    evaluate.add_argument(
+        "--kill_gate_min_strict",
+        type=int,
+        default=1,
+        help="Minimum strict docks to pass --kill_gate_first_model (default: 1).",
+    )
+    evaluate.add_argument(
+        "--kill_gate_min_holds",
+        type=int,
+        default=None,
+        help="Optional OR-threshold on flights with >=1 completed hold to pass --kill_gate_first_model.",
     )
     evaluate.add_argument(
         "--general_cap_models",
@@ -1112,10 +1397,36 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     sft.add_argument("--max_steps", type=int, default=None, help="Override max_steps.")
     sft.add_argument("--num_train_epochs", type=float, default=None, help="Override num_train_epochs.")
     sft.add_argument("--save_steps", type=int, default=None, help="Override save_steps.")
+    sft.add_argument("--eval_steps", type=int, default=None, help="Override eval_steps.")
+    sft.add_argument("--warmup_steps", type=int, default=None, help="Override warmup_steps.")
+    sft.add_argument("--save_total_limit", type=int, default=None, help="Override save_total_limit.")
     sft.add_argument("--per_device_train_batch_size", type=int, default=None, help="Override per_device_train_batch_size.")
     sft.add_argument("--gradient_accumulation_steps", type=int, default=None, help="Override gradient_accumulation_steps.")
     sft.add_argument("--max_length", type=int, default=None, help="Override max_length.")
     sft.add_argument("--attn_implementation", default=None, help="Override attn_implementation (auto sdpa on rtx*).")
+    sft.add_argument(
+        "--train_on_last_assistant_only",
+        choices=("true", "false"),
+        default=None,
+        help="Override train_on_last_assistant_only ('false' supervises all assistant turns per window).",
+    )
+    sft.add_argument(
+        "--warm_start_repo",
+        default=None,
+        help="Optional HF Hub repo holding a PEFT adapter checkpoint to warm-start LoRA weights from.",
+    )
+    sft.add_argument(
+        "--warm_start_subdir",
+        default="",
+        help="Subdirectory inside --warm_start_repo (e.g. 'sft-rule4-v1/checkpoint-6078').",
+    )
+    sft.add_argument("--warm_start_repo_type", default="model", help="Hub repo type of --warm_start_repo.")
+    sft.add_argument(
+        "--inspect_collator_rows",
+        type=int,
+        default=None,
+        help="Sample N rows with Halo DataCollatorForCompletionOnlyLM before launch (default: 2000 on --probe, else 0).",
+    )
     sft.add_argument("--dry-run", action="store_true", help="Print the job spec as JSON and submit nothing.")
     sft.set_defaults(handler=run_sft)
     orphans = commands.add_parser("check-orphans", help="List eval and SFT jobs on the account for manual cancellation.")
@@ -1141,6 +1452,23 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     watcher.add_argument("--settle_seconds", type=float, default=DEFAULT_WATCH_SETTLE_SECONDS)
     watcher.add_argument("--stop_file", default=WATCHER_STOP_FILE)
     watcher.set_defaults(handler=run_watch_checkpoints)
+
+    warm = commands.add_parser(
+        "prepare-warm-start",
+        help="Stage a clean step-0 PEFT adapter checkpoint for Halo restore_adapters with fresh optimizer & cosine LR.",
+    )
+    warm.add_argument("--adapter_dir", required=True)
+    warm.add_argument("--output_dir", required=True)
+    warm.set_defaults(handler=run_prepare_warm_start)
+
+    inspect = commands.add_parser(
+        "inspect-collator",
+        help="Verify Halo DataCollatorForCompletionOnlyLM spans and SpaceBench vs replay unmasked token share.",
+    )
+    inspect.add_argument("--data_dir", required=True)
+    inspect.add_argument("--config", required=True)
+    inspect.add_argument("--sample_rows", type=int, default=DEFAULT_PROBE_INSPECT_ROWS)
+    inspect.set_defaults(handler=run_inspect_collator)
     return parser.parse_args(argv)
 
 

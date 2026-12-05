@@ -1,7 +1,8 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "registered_at_utc": "2026-12-05T17:00:00Z",
-  "source_plan": "overnight-master-plan.md (§3.0, §3.1)",
+  "amended_at_utc": "2026-12-05T21:00:00Z",
+  "source_plan": "overnight-master-plan.md (§3.0, §3.1) + sft-v1-results.md (§5, approved by orchestrator + pv-fable-52-high)",
   "model_id": "Qwen/Qwen3-4B-Instruct-2507",
   "track": "ft-hf",
   "contract": {
@@ -22,52 +23,79 @@
     "planned_total_usd": 98.5,
     "max_automatic_overnight_spend_usd": 91.5,
     "held_final_test180_usd": 7.0,
-    "unallocated_contingency_usd": 8.5,
     "hard_reserve_usd": 40.0,
     "overshoot_stop_fraction": 0.1,
+    "sft_v1_actual_cumulative_usd": 42.45,
+    "remaining_automatic_cap_usd": 49.05,
     "line_caps_usd": {
-      "A_throughput_probe": 2.0,
-      "B_main_sft": 35.0,
-      "C_checkpoint_evals": 8.0,
+      "A_throughput_probe": 0.81,
+      "B_main_sft_v1": 33.58,
+      "C_checkpoint_evals_v1": 5.04,
+      "F_classical_ablation": 0.0,
+      "E_dagger_round2": 0.0,
+      "sft_v2_total": 24.5,
+      "sft_v2_probe": 0.6,
+      "sft_v2_train": 20.9,
+      "sft_v2_evals": 3.0,
       "D_dagger_round1": 18.0,
-      "E_dagger_round2": 18.0,
-      "F_classical_ablation": 10.5,
       "G_final_test180_held": 7.0,
       "grpo": 0.0
     }
   },
-  "gates": {
-    "A_throughput_probe": {
-      "select_rtx_pro_6000_min_ratio_vs_h200": 0.7,
-      "h200x4_probe_trigger_projected_hours_gt": 6.5,
-      "h200x4_probe_cap_usd": 0.6,
-      "h200x4_min_per_gpu_scaling": 0.85,
-      "verify_live_ckpt_upload": true
+  "sft_v1_outcomes": {
+    "B25_early_kill_gate": "FAIL (0/60 strict)",
+    "dev60_curve_strict": {
+      "ckpt25": 0,
+      "ckpt50": 0,
+      "ckpt75": 0,
+      "ckpt100": 2
     },
-    "B_main_sft": {
+    "C_general_capability_gate": "PASS (MMLU +3.60 pts p=0.0328 gain, GSM8K -2.00 pts p=0.5235, 0/100 dock leaks)",
+    "F_classical_ablation": "CUT (B25 failed)",
+    "D_dagger_round1_v1": "HALTED (<50% stop rule; replaced by SFT-v2 -> Gated True DAgger)"
+  },
+  "gates": {
+    "sft_v2_probe": {
+      "budget_usd": 0.6,
+      "flavor": "h200",
+      "max_steps": 20,
+      "save_steps": 10,
+      "warm_start_adapter": "ThecodebtwHGF/qwen3-4b-spacebench-sft-rule4:sft-rule4-v1/checkpoint-6078",
+      "train_on_last_assistant_only": false,
+      "spacebench_spans_per_row_expected": 5,
+      "spacebench_unmasked_tokens_per_row_min": 110,
+      "spacebench_unmasked_tokens_per_row_max": 150,
+      "spacebench_loss_token_share_min": 0.85,
+      "spacebench_loss_token_share_max": 0.94,
+      "ultrachat_loss_token_share_min": 0.06,
+      "ultrachat_loss_token_share_max": 0.15,
+      "require_clean_warm_start_loss": true,
+      "require_zero_nans": true,
+      "verify_live_ckpt_upload": true,
+      "on_fail": "halt_sft_v2_launch_and_diagnose"
+    },
+    "sft_v2_train": {
+      "flavor": "h200",
+      "dataset_repo": "ThecodebtwHGF/spacebench-sft-rule4",
+      "dataset_subdir": "sft_v2_dense_recovery",
+      "warm_start_adapter": "ThecodebtwHGF/qwen3-4b-spacebench-sft-rule4:sft-rule4-v1/checkpoint-6078",
+      "train_on_last_assistant_only": false,
+      "lora_r": 64,
+      "lora_alpha": 128,
+      "learning_rate": 0.0001,
+      "warmup_steps": 100,
       "kill_on_non_finite_loss": true,
       "kill_on_stalled_log_minutes": 15,
-      "save_steps": 500,
-      "timeout_buffer_minutes": 60
+      "timeout_buffer_minutes": 60,
+      "live_watch_checkpoints": true
     },
-    "B25_early_kill_gate": {
-      "checkpoint_min_progress_fraction": 0.25,
+    "sft_v2_50pct_kill_gate": {
+      "checkpoint_progress_fraction": 0.5,
       "eval_suite": "dev-60",
       "valid_action_rate_min": 0.999,
-      "strict_docks_min": 1,
-      "on_fail": "kill_main_sft_preserve_artifacts_and_diagnose"
-    },
-    "F_classical_ablation": {
-      "requires_pass": [
-        "B25_early_kill_gate"
-      ],
-      "matched_train_rows": 97246,
-      "matched_spacebench_rows": 92384,
-      "matched_replay_rows": 4862,
-      "matched_val_rows": 400,
-      "stop_step": 1500,
-      "eval_suite": "dev-60",
-      "first_line_to_cut_if_budget_tight": true
+      "pass_if_strict_docks_min": 6,
+      "or_pass_if_flights_with_ge1_hold_min": 24,
+      "on_fail": "kill_sft_v2_immediately_preserve_artifacts_and_diagnose"
     },
     "C_general_capability_gate": {
       "paired_eval": true,
@@ -81,36 +109,33 @@
       "max_dock_grammar_leaks": 0,
       "on_fail": "halt_all_further_training_and_escalate_to_wakeup_queue"
     },
-    "D_dagger_round1": {
+    "sft_v2_end_gate": {
+      "eval_suite": "dev-60",
       "requires_pass": [
         "C_general_capability_gate"
       ],
-      "eval_suite_for_gate": "dev-180",
-      "eval_reruns": 2,
-      "auto_launch_dev180_strict_rate_min": 0.5,
-      "auto_launch_dev180_strict_rate_max_exclusive": 0.9,
-      "if_ge_0_90": "hold_for_user_optional_polish",
-      "if_lt_0_50": "stop_and_diagnose_without_spending",
+      "min_dev60_strict_docks_to_proceed": 15,
+      "if_pass_run_dev180_reruns": 2,
+      "dev180_auto_launch_dagger_if_strict_rate_lt": 0.9,
+      "if_dev180_ge_0_90": "hold_dagger_for_user_wakeup",
+      "if_lt_15_or_gencap_fail": "stop_automatic_gpu_spend_and_report_full_diagnosis"
+    },
+    "D_dagger_round1": {
+      "conditional": true,
+      "budget_usd": 18.0,
+      "requires_pass": [
+        "sft_v2_end_gate",
+        "C_general_capability_gate"
+      ],
       "rollout_flights": 300,
       "dagger_seed_range": [
         40000,
         40049
       ],
+      "filter_to_rule4_strict_dockable_states": true,
+      "train_on_last_assistant_only": true,
       "max_length": 4608,
       "learning_rate": 5e-05
-    },
-    "E_dagger_round2": {
-      "conditional": true,
-      "requires_pass": [
-        "C_general_capability_gate"
-      ],
-      "launch_if_round1_gain_pts_min": 5.0,
-      "or_launch_if_dev180_strict_rate_lt": 0.95,
-      "require_round1_finished_before_wakeup": true,
-      "dagger_seed_range": [
-        40050,
-        40099
-      ]
     },
     "G_final_test180": {
       "held_for_user_approval": true,

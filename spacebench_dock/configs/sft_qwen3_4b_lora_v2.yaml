@@ -1,0 +1,53 @@
+# SFT-v2 (LoRA) — Qwen3-4B-Instruct-2507 dense multi-turn supervision on SpaceBench Dock.
+# Trains all assistant turns per 5-turn window (train_on_last_assistant_only: false) with length-capped replay
+# and optional adapter warm-start from sft-rule4-v1/checkpoint-6078 via hf_jobs_runner.py --warm_start_repo.
+# Launch: halo launch sft spacebench_dock/configs/sft_qwen3_4b_lora_v2.yaml
+
+model_name_or_path: Qwen/Qwen3-4B-Instruct-2507
+
+dataset: /tmp/spacebench_sft_v2_dataset
+conversation_field: messages
+assistant_message_template: "<|im_start|>assistant\n"
+train_on_completions_only: true
+train_on_last_assistant_only: false
+
+use_peft: true
+lora_r: 64
+lora_alpha: 128
+lora_target_modules:
+- q_proj
+- k_proj
+- v_proj
+- o_proj
+- gate_proj
+- up_proj
+- down_proj
+
+per_device_train_batch_size: 4
+per_device_eval_batch_size: 4
+num_train_epochs: 1.0
+gradient_accumulation_steps: 4
+gradient_checkpointing_kwargs:
+  use_reentrant: false
+learning_rate: 1.0e-04
+lr_scheduler_type: cosine
+warmup_steps: 100
+
+max_length: 4096
+packing: false
+
+output_dir: /tmp/spacebench_checkpoints/sft-qwen3-4b-lora-v2
+eval_strategy: steps
+eval_steps: 500
+save_strategy: steps
+save_steps: 500
+save_total_limit: 5
+save_only_model: true
+generate_eval_examples: false
+
+logging_steps: 1
+logging_first_step: true
+report_to: none
+
+dataloader_num_workers: 4
+seed: 42
