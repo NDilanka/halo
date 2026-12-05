@@ -1,6 +1,7 @@
-source_repo: spacebench
-source_commit: 37142beec795995d1057b3b03f97bb7f37d8b62f
-unstripped_sha256: 4b922056fb029784ec8bae2659068995eb0836d07542240ad0b72354a9095211
-stripped_sha256: bd35d57030b67fd46ede3509aeaf1b463ca0b68f5387d1858adf224031862e01
-stripped_bytes: 559896
+source_repo: NDilanka/spacebench
+source_commit: 3a64b68eb08573f443677389789ae2c883820f89
+rustc: 1.100.0
+target: x86_64-unknown-linux-gnu
 max_glibc: GLIBC_2.34
+stripped_bytes: 560888
+sha256: 5537cda507f5003ab6449654174c75d1056862bdb7974a4057f0c94c5f097acd
