@@ -653,7 +653,7 @@ def server_spec(args: argparse.Namespace, run_id: str, group: str) -> JobSpec:
             f"local_dir={adapter_root!r}, allow_patterns={patterns!r})"
         )
         pre_cmds += [f"mkdir -p {adapter_root}", _py(dl_code)]
-        serve_parts += ["--enable-lora", "--max-lora-rank", str(max_lora_rank), "--lora-modules"]
+        serve_parts += ["--enable-lora", "--max-loras", str(max(1, len(lora_modules))), "--max-lora-rank", str(max_lora_rank), "--lora-modules"]
         for alias, rel in lora_modules:
             local_path = f"{adapter_root}/{rel}" if rel and rel != "." else adapter_root
             serve_parts.append(shlex.quote(f"{alias}={local_path}"))
