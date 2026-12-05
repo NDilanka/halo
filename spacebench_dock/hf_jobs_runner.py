@@ -336,6 +336,7 @@ def prepare_warm_start_checkpoint(
     adapter_dir: Path,
     output_dir: Path,
     *,
+    config_path: Path | None = None,
     train_batch_size: int = 4,
 ) -> dict[str, Any]:
     """Stage a clean step-0 PEFT adapter checkpoint for Halo ``restore_adapters`` with fresh optimizer & cosine LR."""
@@ -345,6 +346,24 @@ def prepare_warm_start_checkpoint(
     weight_src = next((adapter_dir / name for name in ADAPTER_WEIGHT_FILES if (adapter_dir / name).is_file()), None)
     if weight_src is None:
         raise SystemExit(f"warm-start adapter weights ({ADAPTER_WEIGHT_FILES}) not found in {adapter_dir}")
+
+    save_steps = 500
+    eval_steps = 500
+    logging_steps = 1
+    num_train_epochs = 1
+    if config_path is not None and config_path.is_file():
+        yaml_mod = importlib.import_module("yaml")
+        run_cfg = yaml_mod.safe_load(config_path.read_text(encoding="utf-8")) or {}
+        if run_cfg.get("per_device_train_batch_size"):
+            train_batch_size = int(run_cfg["per_device_train_batch_size"])
+        if run_cfg.get("save_steps"):
+            save_steps = int(run_cfg["save_steps"])
+        if run_cfg.get("eval_steps"):
+            eval_steps = int(run_cfg["eval_steps"])
+        if run_cfg.get("logging_steps"):
+            logging_steps = int(run_cfg["logging_steps"])
+        if run_cfg.get("num_train_epochs"):
+            num_train_epochs = max(1, int(math.ceil(float(run_cfg["num_train_epochs"]))))
 
     if output_dir.exists():
         shutil.rmtree(output_dir)
@@ -357,18 +376,29 @@ def prepare_warm_start_checkpoint(
         "best_metric": None,
         "best_model_checkpoint": None,
         "epoch": 0.0,
-        "eval_steps": 500,
+        "eval_steps": eval_steps,
         "global_step": 0,
         "is_hyper_param_search": False,
         "is_local_process_zero": True,
         "is_world_process_zero": True,
         "log_history": [],
-        "logging_steps": 1,
+        "logging_steps": logging_steps,
         "max_steps": 0,
         "num_input_tokens_seen": 0,
-        "num_train_epochs": 1,
-        "save_steps": 500,
-        "stateful_callbacks": {},
+        "num_train_epochs": num_train_epochs,
+        "save_steps": save_steps,
+        "stateful_callbacks": {
+            "TrainerControl": {
+                "args": {
+                    "should_epoch_stop": False,
+                    "should_evaluate": False,
+                    "should_log": False,
+                    "should_save": False,
+                    "should_training_stop": False,
+                },
+                "attributes": {},
+            }
+        },
         "total_flos": 0.0,
         "train_batch_size": max(1, int(train_batch_size)),
         "trial_name": None,
@@ -1111,7 +1141,8 @@ def sft_script(args: argparse.Namespace, run_id: str, config_relpath: str) -> st
             _py(warm_dl_code),
             (
                 f"python -m spacebench_dock.hf_jobs_runner prepare-warm-start "
-                f"--adapter_dir {shlex.quote(warm_src_dir)} --output_dir {shlex.quote(WARM_START_CKPT_DIR)}"
+                f"--adapter_dir {shlex.quote(warm_src_dir)} --output_dir {shlex.quote(WARM_START_CKPT_DIR)} "
+                f"--config {shlex.quote(resolved_cfg)}"
             ),
         ]
 
@@ -1177,8 +1208,8 @@ def sft_script(args: argparse.Namespace, run_id: str, config_relpath: str) -> st
             f"python -m spacebench_dock.prepare_sft_dataset --output_dir {shlex.quote(data_dir)} "
             f"--materialize_arrow {shlex.quote(arrow_dir)}"
         ),
-        *warm_lines,
         _py(patch_cfg_code),
+        *warm_lines,
         *inspect_lines,
     ]
     if watch_enabled:
@@ -1271,6 +1302,7 @@ def run_prepare_warm_start(args: argparse.Namespace) -> int:
     prepare_warm_start_checkpoint(
         Path(args.adapter_dir),
         Path(args.output_dir),
+        config_path=Path(args.config) if args.config else None,
         train_batch_size=args.train_batch_size,
     )
     return 0
@@ -1468,6 +1500,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     warm.add_argument("--adapter_dir", required=True)
     warm.add_argument("--output_dir", required=True)
+    warm.add_argument("--config", default=None)
     warm.add_argument("--train_batch_size", type=int, default=4)
     warm.set_defaults(handler=run_prepare_warm_start)
 
