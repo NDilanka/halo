@@ -1,0 +1,521 @@
+"""Submit SpaceBench Dock probe and evaluation jobs to Hugging Face Jobs.
+
+Jobs are submitted with the ``hf`` CLI (``hf jobs run``), which uploads the local ``-v`` sources and attaches the
+network group. A submission needs ``huggingface_hub>=1.8.0``, ``hf auth login`` and a plan that allows Jobs.
+``--dry-run`` prints the job specs as JSON and needs none of them.
+"""
+
+from __future__ import annotations
+
+import argparse
+import importlib
+import json
+import os
+import re
+import secrets
+import shlex
+import subprocess
+import sys
+from dataclasses import asdict, dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+PACKAGE_DIR = Path(__file__).resolve().parent
+HOPPER_IMAGE = "public.ecr.aws/whitecircle/halo:hopper-1.3.0"
+BLACKWELL_IMAGE = "public.ecr.aws/whitecircle/halo:blackwell-1.3.0"
+VLLM_IMAGE = "public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.0"
+PYTHON_IMAGE = "python:3.12-slim"
+PROBE_MODES = ("cpu-auth", "cpu-disk", "gpu-smoke")
+SUITES = ("stage-a", "stage-b", "custom")
+CODE_MOUNT = "/code"
+STAGING_DIR = "/tmp/sb"
+RUN_ROOT = "/tmp/runs"
+SERVER_ALIAS = "vllm"
+SERVER_PORT = 8000
+SERVER_MAX_MODEL_LEN = 8192
+HEALTH_POLLS = 120
+HEALTH_POLL_SECONDS = 5
+HF_TOKEN = "HF_TOKEN"
+EVAL_KEY = "EVAL_API_KEY"
+JOB_NAME_PREFIX = "halo-eval-"
+JOB_ID_PATTERN = re.compile(r"\b[0-9a-f]{24}\b")
+
+AUTH_CHECK = """import json, os, urllib.request
+request = urllib.request.Request(
+    "https://huggingface.co/api/whoami-v2",
+    headers={"Authorization": "Bearer " + os.environ["HF_TOKEN"]},
+)
+with urllib.request.urlopen(request, timeout=30) as response:
+    print("hf user:", json.load(response)["name"])
+"""
+
+BASELINE_CHECK = """from spacebench_dock.scoring import run_baseline_suite
+records = run_baseline_suite([(1, 2000)], teacher="classical", encoding="ladder16", threads=1)
+assert records[0].turns_taken > 0, records[0]
+print("baseline flight:", records[0])
+"""
+
+SMOKE_CHECK = """import torch
+import halo
+assert torch.cuda.is_available(), "CUDA is unavailable"
+print("gpu:", torch.cuda.get_device_name(0), "halo:", halo.__name__)
+""" + BASELINE_CHECK
+
+
+@dataclass
+class JobSpec:
+    """One detached ``hf jobs run`` submission; secrets are passed by name and read from the environment."""
+
+    name: str
+    flavor: str
+    timeout: str
+    image: str
+    command: list[str]
+    secret_names: list[str] = field(default_factory=list)
+    env: dict[str, str] = field(default_factory=dict)
+    volumes: list[str] = field(default_factory=list)
+    network_group: str | None = None
+    network_alias: str | None = None
+
+
+@dataclass(frozen=True)
+class Arm:
+    """One evaluate_docking run of a suite; its outputs land under the run directory."""
+
+    name: str
+    encoding: str
+    system_instruction: str
+    split_preset: str
+    seed_count: int
+    max_turns: int
+    max_tokens: int
+    seed: int | None = None
+
+
+def job_argv(spec: JobSpec) -> list[str]:
+    """Return the argv that submits ``spec`` detached; secret values never appear in it."""
+    argv = ["hf", "jobs", "run", "--detach", "--name", spec.name, "--flavor", spec.flavor, "--timeout", spec.timeout]
+    if spec.network_group is not None:
+        argv += ["--network-group", spec.network_group]
+    if spec.network_alias is not None:
+        argv += ["--network-alias", spec.network_alias]
+    for name in spec.secret_names:
+        argv += ["--secrets", name]
+    for key, value in spec.env.items():
+        argv += ["-e", f"{key}={value}"]
+    for volume in spec.volumes:
+        argv += ["-v", volume]
+    return [*argv, spec.image, "--", *spec.command]
+
+
+def _hf(argv: list[str], env: dict[str, str] | None = None) -> str:
+    """Run an ``hf`` command and return its stdout; exit with its error output on failure."""
+    try:
+        proc = subprocess.run(argv, capture_output=True, text=True, check=False, env=env)
+    except FileNotFoundError as exc:
+        raise SystemExit("hf CLI not found: install huggingface_hub>=1.8.0") from exc
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout).strip()
+        raise SystemExit(f"`{' '.join(argv[:3])}` exited {proc.returncode}: {detail}")
+    return proc.stdout
+
+
+def submit(spec: JobSpec, env: dict[str, str] | None = None) -> str:
+    """Submit ``spec`` detached and return the job id the CLI prints."""
+    stdout = _hf(job_argv(spec), env)
+    match = JOB_ID_PATTERN.search(stdout)
+    if match is None:
+        raise SystemExit(f"no job id in the output for {spec.name}: {stdout.strip()!r}")
+    return match.group(0)
+
+
+def _cancel(job_id: str) -> None:
+    """Cancel ``job_id``, reporting a failure rather than masking the run's own result."""
+    try:
+        _hf(["hf", "jobs", "cancel", job_id])
+    except SystemExit as exc:
+        print(f"warning: could not cancel job {job_id}: {exc}", file=sys.stderr)
+
+
+def _wait_and_log(job_id: str) -> None:
+    """Wait for ``job_id`` to finish, then print its logs whatever its outcome."""
+    try:
+        _hf(["hf", "jobs", "wait", job_id])
+    finally:
+        _print_logs(job_id)
+
+
+def _print_logs(job_id: str) -> None:
+    """Print the logs of ``job_id``, warning rather than masking the wait's own result."""
+    try:
+        print(_hf(["hf", "jobs", "logs", job_id]), end="")
+    except SystemExit as exc:
+        print(f"warning: could not read logs for job {job_id}: {exc}", file=sys.stderr)
+
+
+def _hub() -> Any:
+    """Import huggingface_hub, which only publishing needs."""
+    try:
+        return importlib.import_module("huggingface_hub")
+    except ImportError as exc:
+        raise SystemExit("publish needs huggingface_hub>=1.8.0: pip install 'huggingface_hub>=1.8.0'") from exc
+
+
+def publish(folder: Path, repo: str, path_in_repo: str, repo_type: str) -> None:
+    """Upload ``folder`` under ``path_in_repo`` and check each file's size on the Hub."""
+    api = _hub().HfApi()
+    api.upload_folder(repo_id=repo, repo_type=repo_type, folder_path=str(folder), path_in_repo=path_in_repo)
+    local = {path.relative_to(folder).as_posix(): path.stat().st_size for path in folder.rglob("*") if path.is_file()}
+    prefix = f"{path_in_repo}/"
+    listing = api.list_repo_tree(repo_id=repo, repo_type=repo_type, path_in_repo=path_in_repo, recursive=True)
+    remote = {item.path.removeprefix(prefix): item.size for item in listing if getattr(item, "size", None) is not None}
+    unverified = sorted(name for name, size in local.items() if remote.get(name) != size)
+    if unverified:
+        raise SystemExit(
+            f"publish to {repo}:{path_in_repo} left {len(unverified)} file(s) unverified: {unverified[:5]}"
+        )
+    print(f"published {len(local)} file(s) to {repo}:{path_in_repo}")
+
+
+def _py(code: str) -> str:
+    """Return a shell command that runs ``code`` with the image's python."""
+    return "python -c " + shlex.quote(code)
+
+
+def stage_lines() -> list[str]:
+    """Return shell lines that stage the mounted code and check the library against BUILD_INFO.txt."""
+    return [
+        f"rm -rf {STAGING_DIR} && mkdir -p {STAGING_DIR}/spacebench_dock",
+        f"cp -r {CODE_MOUNT}/. {STAGING_DIR}/spacebench_dock/",
+        f"rm -rf {STAGING_DIR}/spacebench_dock/__pycache__",
+        f"cd {STAGING_DIR}",
+        "pinned=$(awk '$1 == \"sha256:\" {print $2}' spacebench_dock/lib/BUILD_INFO.txt)",
+        "actual=$(sha256sum spacebench_dock/lib/libspacebench_dock_ffi.so | awk '{print $1}')",
+        'test -n "$pinned" && test "$actual" = "$pinned" || { echo "sha256 $actual != pinned $pinned" >&2; exit 1; }',
+    ]
+
+
+def probe_spec(mode: str, flavor: str | None, image: str | None) -> JobSpec:
+    """Return the probe job for ``mode``; ``flavor`` and ``image`` override the mode's defaults."""
+    code_volume = f"{PACKAGE_DIR}:{CODE_MOUNT}:ro"
+    if mode == "cpu-auth":
+        return JobSpec(
+            name="halo-probe-cpu-auth",
+            flavor=flavor or "cpu-basic",
+            timeout="5m",
+            image=image or PYTHON_IMAGE,
+            command=["python", "-c", AUTH_CHECK],
+            secret_names=[HF_TOKEN],
+        )
+    if mode == "cpu-disk":
+        script = ["set -euo pipefail", "df -h /tmp /workspace", *stage_lines(), _py(BASELINE_CHECK)]
+        return JobSpec(
+            name="halo-probe-cpu-disk",
+            flavor=flavor or "cpu-upgrade",
+            timeout="15m",
+            image=image or HOPPER_IMAGE,
+            command=["bash", "-lc", "\n".join(script)],
+            volumes=[code_volume],
+        )
+    if mode == "gpu-smoke":
+        gpu_flavor = flavor or "h200"
+        gpu_image = image or (BLACKWELL_IMAGE if gpu_flavor.startswith("rtx") else HOPPER_IMAGE)
+        script = ["set -euo pipefail", "nvidia-smi", *stage_lines(), _py(SMOKE_CHECK)]
+        return JobSpec(
+            name="halo-probe-gpu-smoke",
+            flavor=gpu_flavor,
+            timeout="15m",
+            image=gpu_image,
+            command=["bash", "-lc", "\n".join(script)],
+            volumes=[code_volume],
+        )
+    raise ValueError(f"unknown probe mode {mode!r}")
+
+
+def suite_arms(args: argparse.Namespace) -> list[Arm]:
+    """Return the evaluate_docking runs of ``args.suite``; stage-b takes its encoding and instruction from the CLI."""
+    if args.suite == "stage-a":
+        return [
+            Arm(f"{enc}-{ins}", enc, ins, "dev", 2, 60, 256)
+            for enc in ("ticks", "ladder16")
+            for ins in ("none", "concise")
+        ]
+    if args.suite == "stage-b":
+        if args.encoding is None or args.system_instruction is None:
+            raise SystemExit("stage-b needs --encoding and --system_instruction, the stage-a winner")
+        return [
+            Arm(f"seed{seed}", args.encoding, args.system_instruction, "dev", 10, 600, 128, seed=seed)
+            for seed in (0, 1)
+        ]
+    name = "custom" if args.seed is None else f"custom-seed{args.seed}"
+    return [
+        Arm(
+            name,
+            args.encoding or "ladder16",
+            args.system_instruction or "none",
+            args.split_preset,
+            args.seed_count,
+            args.max_turns,
+            args.max_tokens,
+            seed=args.seed,
+        )
+    ]
+
+
+def _evaluate_line(arm: Arm, model: str, trajectories: str, report: str) -> str:
+    """Return the evaluate_docking command for one arm; ``$BASE_URL`` is expanded by the job's shell."""
+    flags = [
+        ("--model", model),
+        ("--split_preset", arm.split_preset),
+        ("--seed_count", str(arm.seed_count)),
+        ("--encoding", arm.encoding),
+        ("--system_instruction", arm.system_instruction),
+        ("--max_turns", str(arm.max_turns)),
+        ("--max_tokens", str(arm.max_tokens)),
+        ("--save_trajectories", trajectories),
+        ("--report_json", report),
+    ]
+    if arm.seed is not None:
+        flags.append(("--seed", str(arm.seed)))
+    words = " ".join(f"{flag} {shlex.quote(value)}" for flag, value in flags)
+    return f'python -m spacebench_dock.evaluate_docking --base_url "$BASE_URL" {words}'
+
+
+def client_script(
+    arms: list[Arm], *, model: str, run_id: str, artifact_repo: str, repo_type: str
+) -> str:
+    """Return the client job's bash script: stage the code, wait for the server, then run and publish each arm."""
+    run_dir = f"{RUN_ROOT}/{run_id}"
+    health = (
+        f'for _ in $(seq 1 {HEALTH_POLLS}); do curl -fsS "$BASE_URL/health" >/dev/null && break; '
+        f"sleep {HEALTH_POLL_SECONDS}; done"
+    )
+    publish_cmd = (
+        f"python -m spacebench_dock.hf_jobs_runner publish --folder {run_dir} "
+        f"--repo {shlex.quote(artifact_repo)} --path_in_repo {run_id} --repo_type {shlex.quote(repo_type)}"
+    )
+    lines = [
+        "set -euo pipefail",
+        (
+            f'cleanup() {{ if [ -d {run_dir} ] && [ -n "$(ls -A {run_dir} 2>/dev/null)" ]; '
+            f'then {publish_cmd} || true; fi; hf jobs cancel "$SERVER_JOB_ID" || true; }}'
+        ),
+        "trap cleanup EXIT",
+        *stage_lines(),
+        f"mkdir -p {run_dir}",
+        'export VLLM_API_KEY="$EVAL_API_KEY"',
+        f'export BASE_URL="http://${{HF_NETWORK_GROUP_PREFIX}}{SERVER_ALIAS}:{SERVER_PORT}"',
+        health,
+        'curl -fsS "$BASE_URL/health" >/dev/null',
+        "failed=0",
+    ]
+    for arm in arms:
+        base = f"{run_dir}/{arm.name}"
+        lines += [
+            f"arm_rc=0; {_evaluate_line(arm, model, f'{base}.jsonl', f'{base}.report.json')} || arm_rc=$?",
+            f"if [ -f {base}.jsonl ]; then "
+            f"python -m spacebench_dock.analyze_trajectories {base}.jsonl "
+            f"--json_out {base}.analysis.json > {base}.analysis.txt && cat {base}.analysis.txt; fi",
+            publish_cmd,
+            'if [ "$arm_rc" -ne 0 ]; then failed=1; fi',
+        ]
+    lines.append('exit "$failed"')
+    return "\n".join(lines) + "\n"
+
+
+def server_spec(args: argparse.Namespace, run_id: str, group: str) -> JobSpec:
+    """Return the vLLM server job, reachable from the client job as ``SERVER_ALIAS`` in ``group``."""
+    serve = " ".join(
+        [
+            "vllm",
+            "serve",
+            shlex.quote(args.model),
+            "--served-model-name",
+            shlex.quote(args.model),
+            "--host",
+            "0.0.0.0",
+            "--port",
+            str(SERVER_PORT),
+            "--dtype",
+            "auto",
+            "--max-model-len",
+            str(SERVER_MAX_MODEL_LEN),
+            "--enable-prefix-caching",
+            "--generation-config",
+            "vllm",
+            "--api-key",
+            '"$EVAL_API_KEY"',
+        ]
+    )
+    return JobSpec(
+        name=f"{JOB_NAME_PREFIX}vllm-{run_id}",
+        flavor=args.server_flavor,
+        timeout=args.server_timeout,
+        image=VLLM_IMAGE,
+        command=["bash", "-lc", serve],
+        secret_names=[HF_TOKEN, EVAL_KEY],
+        env={"VLLM_SERVER_DEV_MODE": "0", "HF_HOME": "/tmp/hf"},
+        network_group=group,
+        network_alias=SERVER_ALIAS,
+    )
+
+
+def client_spec(
+    args: argparse.Namespace,
+    run_id: str,
+    group: str,
+    arms: list[Arm],
+    server_job_id: str,
+    artifact_repo: str,
+) -> JobSpec:
+    """Return the client job that runs the arms against the server job in ``group``."""
+    script = client_script(
+        arms,
+        model=args.model,
+        run_id=run_id,
+        artifact_repo=artifact_repo,
+        repo_type=args.repo_type,
+    )
+    return JobSpec(
+        name=f"{JOB_NAME_PREFIX}client-{run_id}",
+        flavor=args.client_flavor,
+        timeout=args.client_timeout,
+        image=HOPPER_IMAGE,
+        command=["bash", "-lc", script],
+        secret_names=[HF_TOKEN, EVAL_KEY],
+        env={"SERVER_JOB_ID": server_job_id},
+        volumes=[f"{PACKAGE_DIR}:{CODE_MOUNT}:ro"],
+        network_group=group,
+    )
+
+
+def _dry_run(specs: list[JobSpec]) -> int:
+    """Print the job specs and their argv as JSON, submitting nothing."""
+    print(json.dumps({"jobs": [{**asdict(spec), "argv": job_argv(spec)} for spec in specs]}, indent=2))
+    return 0
+
+
+def _resolve_secret_env(secret_names: list[str], extra: dict[str, str] | None = None) -> dict[str, str]:
+    """Build a subprocess env carrying every required secret, loading HF_TOKEN from huggingface_hub if cached."""
+    env = {**os.environ, **(extra or {})}
+    if HF_TOKEN in secret_names and not env.get(HF_TOKEN):
+        try:
+            token = _hub().get_token()
+        except SystemExit:
+            token = None
+        if token:
+            env[HF_TOKEN] = token
+    missing = [name for name in secret_names if not env.get(name)]
+    if missing:
+        raise SystemExit(
+            f"missing required secret env var(s) {missing}: run `hf auth login` or export them first"
+        )
+    return env
+
+
+def run_probe(args: argparse.Namespace) -> int:
+    """Submit one probe job, wait for it and print its logs."""
+    spec = probe_spec(args.mode, args.flavor, args.image)
+    if args.dry_run:
+        return _dry_run([spec])
+    env = _resolve_secret_env(spec.secret_names)
+    job_id = submit(spec, env)
+    print(f"probe {args.mode} job {job_id}", flush=True)
+    _wait_and_log(job_id)
+    return 0
+
+
+def run_eval(args: argparse.Namespace) -> int:
+    """Serve the model in one job, evaluate it from a second job in the same network group, then cancel the server."""
+    run_id = args.run_id or datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
+    group = f"{JOB_NAME_PREFIX}{run_id}"
+    arms = suite_arms(args)
+    if args.artifact_repo is None:
+        raise SystemExit("--artifact_repo is required: the client job publishes each arm to it")
+    if args.dry_run:
+        server = server_spec(args, run_id, group)
+        client = client_spec(args, run_id, group, arms, "<server-job-id>", args.artifact_repo)
+        return _dry_run([server, client])
+    env = _resolve_secret_env([HF_TOKEN, EVAL_KEY], {EVAL_KEY: secrets.token_urlsafe(32)})
+    server_id = submit(server_spec(args, run_id, group), env)
+    print(f"server job {server_id}", flush=True)
+    try:
+        client_id = submit(client_spec(args, run_id, group, arms, server_id, args.artifact_repo), env)
+        print(f"client job {client_id}", flush=True)
+        _wait_and_log(client_id)
+    finally:
+        _cancel(server_id)
+    return 0
+
+
+def run_check_orphans(args: argparse.Namespace) -> int:
+    """List the account's eval jobs so a leftover server can be cancelled by id."""
+    argv = ["hf", "jobs", "ls"]
+    if args.dry_run:
+        print(json.dumps({"argv": argv, "name_filter": JOB_NAME_PREFIX}, indent=2))
+        return 0
+    listed = [line for line in _hf(argv).splitlines() if JOB_NAME_PREFIX in line]
+    print("\n".join(listed) if listed else f"no listed job name contains {JOB_NAME_PREFIX!r}")
+    return 0
+
+
+def run_publish(args: argparse.Namespace) -> int:
+    """Upload a run folder to a Hub repo and verify the file sizes."""
+    publish(Path(args.folder), args.repo, args.path_in_repo, args.repo_type)
+    return 0
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    """Parse the command line."""
+    parser = argparse.ArgumentParser(description="Submit SpaceBench Dock jobs to Hugging Face Jobs.")
+    commands = parser.add_subparsers(dest="command", required=True)
+
+    probe = commands.add_parser("probe", help="Run a smoke probe: cpu-auth, cpu-disk or gpu-smoke.")
+    probe.add_argument("mode", choices=PROBE_MODES)
+    probe.add_argument("--flavor", default=None, help="Hardware flavor; defaults per mode.")
+    probe.add_argument("--image", default=None, help="Image; defaults per mode.")
+    probe.add_argument("--dry-run", action="store_true", help="Print the job spec as JSON and submit nothing.")
+    probe.set_defaults(handler=run_probe)
+
+    evaluate = commands.add_parser("eval", help="Serve a model with vLLM and evaluate it from a second job.")
+    evaluate.add_argument("--model", required=True, help="Model id; vLLM serves it under this name.")
+    evaluate.add_argument("--suite", choices=SUITES, default="stage-a")
+    evaluate.add_argument("--artifact_repo", default=None, help="Hub repo that receives each arm's outputs.")
+    evaluate.add_argument("--repo_type", default="dataset", help="Hub repo type of --artifact_repo.")
+    evaluate.add_argument("--run_id", default=None, help="Run name; defaults to the UTC time.")
+    evaluate.add_argument("--encoding", choices=("ticks", "ladder16"), default=None, help="stage-b and custom.")
+    evaluate.add_argument("--system_instruction", default=None, help="stage-b and custom: none, concise or text.")
+    evaluate.add_argument("--split_preset", choices=("dev", "test", "custom", "judge"), default="dev")
+    evaluate.add_argument("--seed_count", type=int, default=10, help="custom only.")
+    evaluate.add_argument("--max_turns", type=int, default=600, help="custom only.")
+    evaluate.add_argument("--max_tokens", type=int, default=128, help="custom only.")
+    evaluate.add_argument("--seed", type=int, default=None, help="custom only: sampling seed.")
+    evaluate.add_argument("--server_flavor", default="h200")
+    evaluate.add_argument("--server_timeout", default="2h")
+    evaluate.add_argument("--client_flavor", default="cpu-xl")
+    evaluate.add_argument("--client_timeout", default="4h")
+    evaluate.add_argument("--dry-run", action="store_true", help="Print both job specs as JSON and submit nothing.")
+    evaluate.set_defaults(handler=run_eval)
+
+    orphans = commands.add_parser("check-orphans", help="List eval jobs on the account for manual cancellation.")
+    orphans.add_argument("--dry-run", action="store_true")
+    orphans.set_defaults(handler=run_check_orphans)
+
+    upload = commands.add_parser("publish", help="Upload a run folder to a Hub repo and verify file sizes.")
+    upload.add_argument("--folder", required=True)
+    upload.add_argument("--repo", required=True)
+    upload.add_argument("--path_in_repo", required=True)
+    upload.add_argument("--repo_type", default="dataset")
+    upload.set_defaults(handler=run_publish)
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Run the subcommand named on the command line and return its exit status."""
+    args = parse_args(argv)
+    return int(args.handler(args))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

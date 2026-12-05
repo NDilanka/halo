@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 from collections.abc import Sequence
 from pathlib import Path
@@ -23,6 +24,13 @@ EVAL_HOLD_OUT_SEEDS: frozenset[int] = frozenset(DEV_SEEDS) | frozenset(TEST_SEED
 DEFAULT_HISTORY_TURNS: int = 4
 DEFAULT_MAX_INVALID_ACTIONS: int = 20
 DEFAULT_LIBRARY_PATH: Path = Path(__file__).resolve().parent / "lib" / "libspacebench_dock_ffi.so"
+DEFAULT_SYSTEM_INSTRUCTION: str = (
+    "Reply with one valid action line only. Do not include explanations, markdown, or extra text."
+)
+
+# Judge draws are seed blocks above every training and eval partition, so training never reads them.
+JUDGE_SEED_BASE: int = 1_000_000
+JUDGE_SEED_STRIDE: int = 100
 
 _ENCODING_MAP: dict[str, int] = {
     "ticks": ffi.ENCODING_TICKS,
@@ -59,17 +67,16 @@ _assert_disjoint_partitions()
 
 
 def resolve_library_path(library_path: str | os.PathLike[str] | None = None) -> str:
-    """Resolve the shared library path: explicit argument > SPACEBENCH_DOCK_LIB > bundled .so."""
+    """Resolve the library path (argument > SPACEBENCH_DOCK_LIB > bundled .so); the file must exist."""
     if library_path is not None:
-        return str(library_path)
-    env_path = os.environ.get(ffi.LIBRARY_ENV)
-    if env_path:
-        return env_path
-    if DEFAULT_LIBRARY_PATH.is_file():
-        return str(DEFAULT_LIBRARY_PATH)
-    raise FileNotFoundError(
-        f"SpaceBench Dock library not found at {DEFAULT_LIBRARY_PATH} and {ffi.LIBRARY_ENV} is unset."
-    )
+        found = os.fspath(library_path)
+    else:
+        found = os.environ.get(ffi.LIBRARY_ENV) or os.fspath(DEFAULT_LIBRARY_PATH)
+    if not os.path.isfile(found):
+        raise FileNotFoundError(
+            f"SpaceBench Dock library not found at {found}; pass library_path or set {ffi.LIBRARY_ENV}"
+        )
+    return found
 
 
 def encoding_code(encoding: str) -> int:
@@ -134,10 +141,63 @@ def format_invalid_action_feedback(error_message: str, display_text: str) -> str
     return f"error: {clean}\n{display_text}"
 
 
+def judge_seed_range(seed: int, count: int = 30) -> range:
+    """Return ``count`` consecutive judge seeds for judge draw ``seed``, all at or above JUDGE_SEED_BASE."""
+    if seed < 0:
+        raise ValueError(f"judge seed must be >= 0, got {seed}")
+    if not 1 <= count <= JUDGE_SEED_STRIDE:
+        raise ValueError(f"judge seed count must be in [1, {JUDGE_SEED_STRIDE}], got {count}")
+    start = JUDGE_SEED_BASE + seed * JUDGE_SEED_STRIDE
+    return range(start, start + count)
+
+
 def require_non_eval_seeds(seeds: Sequence[int]) -> None:
-    """Refuse training data generation on any seed reserved for DEV_SEEDS or TEST_SEEDS."""
-    overlap = sorted(EVAL_HOLD_OUT_SEEDS.intersection(seeds))
+    """Refuse training data generation on any held-out eval seed: DEV, TEST or the judge range."""
+    overlap = sorted({s for s in seeds if s in EVAL_HOLD_OUT_SEEDS or s >= JUDGE_SEED_BASE})
     if overlap:
         raise ValueError(
             f"refusing to generate training data on held-out eval seed(s): {overlap[:10]}"
         )
+
+
+def resolve_system_instruction(spec: str | None) -> str | None:
+    """Map a system-instruction option to its text: None, "" or "none" disable it; "concise" selects the default."""
+    if spec is None:
+        return None
+    text = spec.strip()
+    if text.lower() in ("", "none"):
+        return None
+    if text.lower() == "concise":
+        return DEFAULT_SYSTEM_INSTRUCTION
+    return text
+
+
+def format_system_prompt(brief: str, instruction: str | None = None) -> str:
+    """Append the system instruction to the brief; with no instruction the brief is returned unchanged."""
+    text = (instruction or "").strip()
+    if not text:
+        return brief
+    return brief.rstrip("\n") + "\n\n" + text + "\n"
+
+
+def verify_library_sha256(
+    library_path: str | os.PathLike[str],
+    build_info_path: str | os.PathLike[str] | None = None,
+) -> str:
+    """Return the library SHA-256 hex digest; raise ValueError if BUILD_INFO.txt pins a different digest.
+
+    Reads the sibling ``BUILD_INFO.txt`` unless ``build_info_path`` is given; no ``sha256:`` line pins nothing.
+    """
+    path = Path(library_path)
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    info = Path(build_info_path) if build_info_path is not None else path.with_name("BUILD_INFO.txt")
+    if not info.is_file():
+        return digest
+    for line in info.read_text(encoding="utf-8").splitlines():
+        key, sep, value = line.partition(":")
+        if sep and key.strip() == "sha256":
+            expected = value.strip().lower()
+            if expected != digest:
+                raise ValueError(f"{path} sha256 is {digest}, but {info} pins {expected}")
+            break
+    return digest

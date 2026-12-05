@@ -23,8 +23,10 @@ from spacebench_dock.window import (
     TEST_SEEDS,
     TIERS,
     encoding_code,
+    format_system_prompt,
     require_non_eval_seeds,
     resolve_library_path,
+    resolve_system_instruction,
     slice_conversation,
     teacher_code,
 )
@@ -72,6 +74,7 @@ def _collect_flight_sft_rows(
     history_turns: int,
     strict_only: bool,
     stride: int,
+    system_instruction: str | None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     lib = ffi.load_library(lib_path)
     enc = encoding_code(encoding_name)
@@ -83,7 +86,8 @@ def _collect_flight_sft_rows(
     flight = ffi.Flight(tier, seed, teacher=True, lib=lib)
     try:
         brief = flight.brief(enc)
-        history: list[dict[str, str]] = [{"role": "system", "content": brief}]
+        system_text = format_system_prompt(brief, system_instruction)
+        history: list[dict[str, str]] = [{"role": "system", "content": system_text}]
         rows: list[dict[str, Any]] = []
         used_fallback = False
 
@@ -174,6 +178,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--teacher", default="rule4", help="Teacher for SFT: classical, rule4, oracle, rule:<k>.")
     parser.add_argument("--encoding", choices=("ticks", "ladder16"), default="ladder16")
     parser.add_argument("--history_turns", type=int, default=DEFAULT_HISTORY_TURNS)
+    parser.add_argument("--system_instruction", default="none", help="'none', 'concise' or literal text.")
     parser.add_argument("--stride", type=int, default=1, help="Keep every Nth turn per flight (default 1 = all).")
     parser.add_argument("--include_non_strict", action="store_true", help="Keep non-strict teacher flights too.")
     parser.add_argument("--allow_eval_seeds", action="store_true", help="Allow generating on DEV_SEEDS/TEST_SEEDS.")
@@ -195,12 +200,21 @@ def main(argv: list[str] | None = None) -> int:
         lib_path = resolve_library_path(args.library)
         pairs = [(t, s) for t in tiers for s in seeds]
         strict_only = not args.include_non_strict
+        system_instruction = resolve_system_instruction(args.system_instruction)
         results: list[tuple[list[dict[str, Any]], dict[str, Any]]] = []
         if args.threads <= 1:
             for t, s in pairs:
                 results.append(
                     _collect_flight_sft_rows(
-                        lib_path, t, s, args.teacher, args.encoding, args.history_turns, strict_only, args.stride
+                        lib_path,
+                        t,
+                        s,
+                        args.teacher,
+                        args.encoding,
+                        args.history_turns,
+                        strict_only,
+                        args.stride,
+                        system_instruction,
                     )
                 )
         else:
@@ -216,6 +230,7 @@ def main(argv: list[str] | None = None) -> int:
                         args.history_turns,
                         strict_only,
                         args.stride,
+                        system_instruction,
                     )
                     for t, s in pairs
                 ]
@@ -241,6 +256,7 @@ def main(argv: list[str] | None = None) -> int:
             "teacher": args.teacher,
             "encoding": args.encoding,
             "history_turns": args.history_turns,
+            "system_instruction": args.system_instruction,
             "stride": args.stride,
             "strict_only": strict_only,
             "tiers": tiers,

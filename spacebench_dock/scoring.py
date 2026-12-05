@@ -6,6 +6,8 @@ import concurrent.futures
 import json
 import math
 import random
+import re
+from collections.abc import Iterable
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
@@ -14,6 +16,7 @@ from spacebench_dock import ffi
 from spacebench_dock.window import encoding_code, resolve_library_path, teacher_code
 
 MAX_BASELINE_TURNS = 8000
+_EPISODE_ID = re.compile(r"t(\d+)_s(\d+)")
 
 OUTCOME_NAMES: dict[int, str] = {
     0: "in_flight",
@@ -41,6 +44,11 @@ class FlightRecord:
     safety_violations: int
     holds_completed: int
     invalid_actions: int = 0
+    completions: int = 0
+    length_cutoff_turns: int = 0
+    empty_turns: int = 0
+    termination_reason: str = ""
+    generation_error: str | None = None
 
 
 def _fly_one_baseline(
@@ -132,6 +140,23 @@ def bootstrap_mean_ci(
     return (mean, means[lo_idx], means[hi_idx])
 
 
+def _counts(values: Iterable[str]) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for value in values:
+        counts[value] = counts.get(value, 0) + 1
+    return counts
+
+
+def _tier_seed(row: dict[str, Any], info: dict[str, Any]) -> tuple[int, int]:
+    """Return (tier, seed) from episode info, falling back to the t<tier>_s<seed> row id."""
+    if "tier" in info and "seed" in info:
+        return int(info["tier"]), int(info["seed"])
+    match = _EPISODE_ID.fullmatch(str(row.get("id", "")))
+    if match is None:
+        raise ValueError(f"episode {row.get('id')!r} has no tier/seed in info and no t<tier>_s<seed> id")
+    return int(match.group(1)), int(match.group(2))
+
+
 def load_trajectory_records(jsonl_path: str | Path) -> list[FlightRecord]:
     """Read episode records written by Halo's ``write_trajectories_jsonl`` into ``FlightRecord``s."""
     records: list[FlightRecord] = []
@@ -145,10 +170,13 @@ def load_trajectory_records(jsonl_path: str | Path) -> list[FlightRecord]:
                 continue
             info = row.get("info") or {}
             holds = info.get("holds_completed") or []
+            tier, seed = _tier_seed(row, info)
+            turn_statuses = [t.get("status") for t in info.get("turn_log") or []]
+            err = row.get("generation_error") or row.get("error")
             records.append(
                 FlightRecord(
-                    tier=int(info.get("tier", 0)),
-                    seed=int(info.get("seed", 0)),
+                    tier=tier,
+                    seed=seed,
                     strict_success=bool(info.get("strict_success", False)),
                     docked=(int(info.get("outcome", 0)) == 1),
                     outcome=int(info.get("outcome", 0)),
@@ -158,6 +186,11 @@ def load_trajectory_records(jsonl_path: str | Path) -> list[FlightRecord]:
                     safety_violations=int(info.get("safety_violations", 0)),
                     holds_completed=sum(1 for h in holds if h),
                     invalid_actions=int(info.get("invalid_actions", 0)),
+                    completions=len(turn_statuses),
+                    length_cutoff_turns=turn_statuses.count("length_cutoff"),
+                    empty_turns=turn_statuses.count("empty"),
+                    termination_reason=str(info.get("termination_reason") or ""),
+                    generation_error=None if err is None else str(err),
                 )
             )
     return records
@@ -180,10 +213,7 @@ def summarize_records(
         total_turns = sum(r.turns_taken for r in subset)
         total_impulse = sum(r.total_impulse_n_s for r in subset)
         total_invalid = sum(r.invalid_actions for r in subset)
-        outcome_counts: dict[str, int] = {}
-        for r in subset:
-            name = OUTCOME_NAMES.get(r.outcome, f"code_{r.outcome}")
-            outcome_counts[name] = outcome_counts.get(name, 0) + 1
+        outcome_counts = _counts(OUTCOME_NAMES.get(r.outcome, f"code_{r.outcome}") for r in subset)
 
         strict_sub = [r for r in subset if r.strict_success]
         strict_turns = sum(r.turns_taken for r in strict_sub)
@@ -202,6 +232,12 @@ def summarize_records(
             "strict_mean_turns": strict_turns / len(strict_sub) if strict_sub else 0.0,
             "strict_mean_impulse_n_s": strict_impulse / len(strict_sub) if strict_sub else 0.0,
             "total_invalid_actions": total_invalid,
+            "invalid_episodes": sum(1 for r in subset if r.invalid_actions > 0),
+            "total_completions": sum(r.completions for r in subset),
+            "total_length_cutoff_turns": sum(r.length_cutoff_turns for r in subset),
+            "total_empty_turns": sum(r.empty_turns for r in subset),
+            "generation_errors": sum(1 for r in subset if r.generation_error is not None),
+            "termination_reasons": _counts(r.termination_reason or "unset" for r in subset),
             "outcomes": outcome_counts,
         }
         if ref_map:
@@ -230,23 +266,27 @@ def summarize_records(
     }
 
 
+def _ratio(value: float | None, width: int) -> str:
+    text = "n/a" if value is None else f"{value:.4f}x"
+    return f"{text:>{width}}"
+
+
 def format_summary_table(named_summaries: list[tuple[str, dict[str, Any]]]) -> str:
     """Format a compact ASCII comparison table across evaluated policies and baselines."""
-    lines = [
-        f"{'Policy':<24} {'Strict':>12} {'95% CI':>17} {'Turns':>9} {'TurnsX':>8} {'ImpulseX':>9} {'Invalid':>8}",
-        "-" * 92,
-    ]
+    header = (
+        f"{'Policy':<24} {'Strict':>12} {'95% CI':>17} {'Turns':>9} {'TurnsX':>8} {'BothTurnsX':>11} "
+        f"{'ImpulseX':>9} {'BothImpX':>9} {'Invalid':>8} {'Cutoffs':>8} {'GenErr':>7}"
+    )
+    lines = [header, "-" * len(header)]
     for name, summary in named_summaries:
         ov = summary["overall"]
         strict_str = f"{ov['strict_count']}/{ov['flights']} ({100.0 * ov['strict_rate']:5.1f}%)"
         lo, hi = ov["strict_ci95"]
         ci_str = f"[{100.0 * lo:5.1f}%, {100.0 * hi:5.1f}%]"
-        tr = ov.get("turns_ratio_vs_classical")
-        ir = ov.get("impulse_ratio_vs_classical")
-        tr_str = f"{tr:7.4f}x" if tr is not None else "    n/a"
-        ir_str = f"{ir:8.4f}x" if ir is not None else "     n/a"
         lines.append(
-            f"{name:<24} {strict_str:>12} {ci_str:>17} {ov['total_turns']:>9d} {tr_str:>8} {ir_str:>9} "
-            f"{ov['total_invalid_actions']:>8d}"
+            f"{name:<24} {strict_str:>12} {ci_str:>17} {ov['total_turns']:>9d} "
+            f"{_ratio(ov.get('turns_ratio_vs_classical'), 8)} {_ratio(ov.get('both_strict_turns_ratio'), 11)} "
+            f"{_ratio(ov.get('impulse_ratio_vs_classical'), 9)} {_ratio(ov.get('both_strict_impulse_ratio'), 9)} "
+            f"{ov['total_invalid_actions']:>8d} {ov['total_length_cutoff_turns']:>8d} {ov['generation_errors']:>7d}"
         )
     return "\n".join(lines)

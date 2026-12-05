@@ -1,6 +1,5 @@
 # SFT (LoRA) — Qwen3-4B-Instruct-2507 on SpaceBench Dock sliding-window trajectories.
-# Launch: python scripts/training/sft.py spacebench_dock/configs/sft_qwen3_4b_lora.yaml \
-#   --dataset=/path/to/sft_train.jsonl --output_dir=/scratch/sft-qwen3-4b-lora
+# Launch: python scripts/training/sft.py spacebench_dock/configs/sft_qwen3_4b_lora.yaml
 
 model_name_or_path: Qwen/Qwen3-4B-Instruct-2507
 

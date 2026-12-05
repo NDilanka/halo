@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import ctypes
+import itertools
 import logging
+import threading
 from collections.abc import Sequence
 from typing import Any
 
@@ -21,12 +23,15 @@ from halo.inference.response import ENGINE_CUT_FINISH_REASONS
 from halo.rewards.samples import CUT_TOOL_CALLS_KEY
 
 from spacebench_dock import ffi
+from spacebench_dock.scoring import OUTCOME_NAMES
 from spacebench_dock.window import (
     DEFAULT_HISTORY_TURNS,
     DEFAULT_MAX_INVALID_ACTIONS,
     encoding_code,
     format_invalid_action_feedback,
+    format_system_prompt,
     resolve_library_path,
+    resolve_system_instruction,
     slice_conversation,
     teacher_code,
 )
@@ -34,6 +39,7 @@ from spacebench_dock.window import (
 logger = logging.getLogger(__name__)
 
 ENVIRONMENT_NAME = "spacebench_dock"
+DEFAULT_MAX_LENGTH_CUTOFF_RECOVERIES = 8
 
 
 def _hashes_to_dict(hashes: ffi.SbHashes) -> dict[str, str]:
@@ -85,9 +91,11 @@ class SpacebenchDockEnvironment(EnvironmentBase):
         library_path: str | None = None,
         efficiency_bonus: float = 0.0,
         efficiency_ref_turns: float = 400.0,
+        system_instruction: str | None = None,
+        max_length_cutoff_recoveries: int | None = DEFAULT_MAX_LENGTH_CUTOFF_RECOVERIES,
         **kwargs: Any,
     ) -> None:
-        super().__init__(**kwargs)
+        super().__init__(max_length_cutoff_recoveries=max_length_cutoff_recoveries, **kwargs)
         self.encoding = encoding.strip().lower()
         self._encoding_code = encoding_code(self.encoding)
         if history_turns < -1:
@@ -105,16 +113,26 @@ class SpacebenchDockEnvironment(EnvironmentBase):
             raise ValueError(f"efficiency_ref_turns must be > 0.0, got {efficiency_ref_turns}")
         self.efficiency_bonus = float(efficiency_bonus)
         self.efficiency_ref_turns = float(efficiency_ref_turns)
+        self.system_instruction = resolve_system_instruction(system_instruction)
         self._lib: ctypes.CDLL | None = None
         self._flights: dict[int, ffi.Flight] = {}
-        self._next_flight_id: int = 1
+        self._flight_ids = itertools.count(1)
+        self._lock = threading.Lock()
 
     def __getstate__(self) -> dict[str, Any]:
         state = self.__dict__.copy()
+        state.pop("_lock")
+        state.pop("_flight_ids")
         state["_lib"] = None
         state["_flights"] = {}
-        state["_next_flight_id"] = 1
         return state
+
+    def __setstate__(self, state: dict[str, Any]) -> None:
+        self.__dict__.update(state)
+        self._lib = None
+        self._flights = {}
+        self._flight_ids = itertools.count(1)
+        self._lock = threading.Lock()
 
     def verify_backend(self) -> None:
         """Load the shared library once at startup so a missing or incompatible binary fails early."""
@@ -145,27 +163,38 @@ class SpacebenchDockEnvironment(EnvironmentBase):
 
     def close(self) -> None:
         """Close every live simulator handle owned by this environment instance."""
-        for flight in list(self._flights.values()):
+        with self._lock:
+            flights = list(self._flights.values())
+            self._flights.clear()
+        for flight in flights:
             flight.close()
-        self._flights.clear()
         super().close()
 
     def _get_lib(self) -> ctypes.CDLL:
-        if self._lib is None:
-            self._lib = ffi.load_library(self.library_path)
-        return self._lib
+        with self._lock:
+            if self._lib is None:
+                self._lib = ffi.load_library(self.library_path)
+            return self._lib
+
+    def _register_flight(self, flight: ffi.Flight) -> int:
+        with self._lock:
+            flight_id = next(self._flight_ids)
+            self._flights[flight_id] = flight
+        return flight_id
 
     def _flight_for(self, trajectory: Trajectory) -> ffi.Flight | None:
         flight_id = trajectory.info.get("_sb_flight_id")
         if flight_id is None:
             return None
-        return self._flights.get(flight_id)
+        with self._lock:
+            return self._flights.get(flight_id)
 
     def _close_flight(self, trajectory: Trajectory) -> None:
         flight_id = trajectory.info.pop("_sb_flight_id", None)
         if flight_id is None:
             return
-        flight = self._flights.pop(flight_id, None)
+        with self._lock:
+            flight = self._flights.pop(flight_id, None)
         if flight is not None:
             flight.close()
 
@@ -204,9 +233,7 @@ class SpacebenchDockEnvironment(EnvironmentBase):
             flight.close()
             raise
 
-        flight_id = self._next_flight_id
-        self._next_flight_id += 1
-        self._flights[flight_id] = flight
+        flight_id = self._register_flight(flight)
         extra_info: dict[str, Any] = {
             "_sb_flight_id": flight_id,
             "tier": tier,
@@ -214,12 +241,15 @@ class SpacebenchDockEnvironment(EnvironmentBase):
             "encoding": self.encoding,
             "invalid_actions": 0,
             "executed_actions": [],
+            "turn_log": [],
+            "termination_reason": None,
             EPISODE_SLICES_KEY: {"tier": f"tier{tier}"},
             **snap,
         }
         if self._teacher_spec is not None:
             extra_info["teacher_actions"] = []
-        return self._init_trajectory(display, ctx, system_prompt=brief, extra_info=extra_info)
+        system_prompt = format_system_prompt(brief, self.system_instruction)
+        return self._init_trajectory(display, ctx, system_prompt=system_prompt, extra_info=extra_info)
 
     def _query_teacher(self, flight: ffi.Flight) -> str | None:
         if self._teacher_spec is None:
@@ -232,29 +262,66 @@ class SpacebenchDockEnvironment(EnvironmentBase):
                 return None
             raise
 
+    def _record_turn(
+        self,
+        trajectory: Trajectory,
+        raw_text: str,
+        *,
+        status: str,
+        finish_reason: str | None,
+        error: ffi.SpaceBenchError | None = None,
+    ) -> None:
+        """Append one record to ``turn_log``: the raw completion, its status and any engine error."""
+        trajectory.info["turn_log"].append(
+            {
+                "step_index": len(trajectory.info["turn_log"]),
+                "raw_text": raw_text,
+                "finish_reason": finish_reason,
+                "accepted": status == "ok",
+                "status": status,
+                "error_status": error.status if error is not None else None,
+                "error_detail": error.detail if error is not None else None,
+                "error_message": error.message if error is not None else None,
+            }
+        )
+
+    def _finish_recovery(
+        self, trajectory: Trajectory, flight: ffi.Flight, outcome: StepOutcome, reason: str
+    ) -> StepOutcome:
+        """Close the flight and record ``reason`` when a recovery ends the episode; otherwise show the display."""
+        if outcome.done:
+            trajectory.info["termination_reason"] = reason
+            self._snapshot_flight(trajectory, flight)
+            self._close_flight(trajectory)
+        else:
+            trajectory.append_to_last_user("\n" + flight.display())
+        return outcome
+
     def _step_single(
         self, trajectory: Trajectory, action: str, context: dict[str, Any] | None = None
     ) -> StepOutcome:
         flight = self._flight_for(trajectory)
         if flight is None:
-            return StepOutcome(trajectory=trajectory, reward=0.0, done=True, truncated=False, info={})
+            raise RuntimeError(
+                "the episode has no live flight (the environment was restored mid-episode); reset the episode"
+            )
 
         ctx = context or {}
         last_turn = bool(ctx.get(LAST_TURN_KEY, False))
-        if ctx.get("finish_reason") in ENGINE_CUT_FINISH_REASONS:
+        finish_reason = ctx.get("finish_reason")
+        raw = action if isinstance(action, str) else ""
+        if finish_reason in ENGINE_CUT_FINISH_REASONS:
+            self._record_turn(trajectory, raw, status="length_cutoff", finish_reason=finish_reason)
             outcome = self._recover_length_cutoff(
                 trajectory, in_tool_call=bool(ctx.get(CUT_TOOL_CALLS_KEY)), last_turn=last_turn
             )
-            if not outcome.done:
-                trajectory.append_to_last_user("\n" + flight.display())
-            return outcome
+            return self._finish_recovery(trajectory, flight, outcome, "length_cutoff_limit")
 
-        text = action.strip() if isinstance(action, str) else ""
+        text = raw.strip()
         if not text:
+            self._record_turn(trajectory, raw, status="empty", finish_reason=finish_reason)
             outcome = self._recover_empty_turn(trajectory, last_turn=last_turn)
-            if not outcome.done:
-                trajectory.append_to_last_user("\n" + flight.display())
-            return outcome
+            return self._finish_recovery(trajectory, flight, outcome, "empty_turn_limit")
 
         display_before = flight.display() if self._teacher_spec is not None else ""
         teacher_action = self._query_teacher(flight)
@@ -264,6 +331,8 @@ class SpacebenchDockEnvironment(EnvironmentBase):
         except ffi.SpaceBenchError as exc:
             if exc.status not in (ffi.SB_ERR_ACTION_PARSE, ffi.SB_ERR_COMMAND):
                 raise
+            status = "parse_error" if exc.status == ffi.SB_ERR_ACTION_PARSE else "command_error"
+            self._record_turn(trajectory, raw, status=status, finish_reason=finish_reason, error=exc)
             invalid_count = int(trajectory.info.get("invalid_actions", 0)) + 1
             trajectory.info["invalid_actions"] = invalid_count
             if self._teacher_spec is not None:
@@ -280,6 +349,7 @@ class SpacebenchDockEnvironment(EnvironmentBase):
                 )
             if invalid_count > self.max_invalid_actions:
                 snap = self._snapshot_flight(trajectory, flight)
+                trajectory.info["termination_reason"] = "invalid_action_limit"
                 self._close_flight(trajectory)
                 return StepOutcome(
                     trajectory=trajectory,
@@ -292,6 +362,7 @@ class SpacebenchDockEnvironment(EnvironmentBase):
             return StepOutcome(trajectory=trajectory, reward=0.0, done=False, truncated=False, info={})
 
         trajectory.info["executed_actions"].append(text)
+        self._record_turn(trajectory, raw, status="ok", finish_reason=finish_reason)
         if self._teacher_spec is not None:
             trajectory.info["teacher_actions"].append(
                 {
@@ -306,6 +377,8 @@ class SpacebenchDockEnvironment(EnvironmentBase):
         if turn.outcome != 0:
             snap = self._snapshot_flight(trajectory, flight)
             trajectory.info[COMPLETED_KEY] = True
+            outcome_name = OUTCOME_NAMES.get(int(turn.outcome), f"code_{turn.outcome}")
+            trajectory.info["termination_reason"] = f"sim_{outcome_name}"
             self._close_flight(trajectory)
             return StepOutcome(trajectory=trajectory, reward=0.0, done=True, truncated=False, info=snap)
 
@@ -326,6 +399,8 @@ class SpacebenchDockEnvironment(EnvironmentBase):
         if flight is not None:
             self._snapshot_flight(trajectory, flight)
             self._close_flight(trajectory)
+        if trajectory.info.get("termination_reason") is None:
+            trajectory.info["termination_reason"] = "truncated_max_turns" if trajectory.truncated else "ended"
         strict = bool(trajectory.info.get("strict_success", False))
         objective = 1.0 if strict else 0.0
         shaping: dict[str, float] = {}

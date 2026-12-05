@@ -13,6 +13,7 @@ environment_kwargs:
   history_turns: 4
   max_invalid_actions: 20
   efficiency_bonus: 0.0
+  max_length_cutoff_recoveries: 8
 
 rollout_actor_budget: 64
 rollout_backend: vllm
@@ -27,7 +28,7 @@ retry_base_wait: 1.0
 
 rollout_temperature: 0.7
 rollout_top_p: 0.95
-rollout_max_tokens: 64
+rollout_max_tokens: 128
 # Qwen3-4B-Instruct-2507 is natively non-thinking (its template has no enable_thinking switch).
 train_on_sampled_tokens: true
 
