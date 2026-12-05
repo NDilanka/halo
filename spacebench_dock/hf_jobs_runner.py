@@ -63,6 +63,9 @@ print("gpu:", torch.cuda.get_device_name(0), "halo:", halo.__name__)
 """ + BASELINE_CHECK
 
 
+TRANSPORTS = ("expose", "network-group")
+
+
 @dataclass
 class JobSpec:
     """One detached ``hf jobs run`` submission; secrets are passed by name and read from the environment."""
@@ -75,6 +78,7 @@ class JobSpec:
     secret_names: list[str] = field(default_factory=list)
     env: dict[str, str] = field(default_factory=dict)
     volumes: list[str] = field(default_factory=list)
+    expose_ports: list[int] = field(default_factory=list)
     network_group: str | None = None
     network_alias: str | None = None
 
@@ -96,6 +100,8 @@ class Arm:
 def job_argv(spec: JobSpec) -> list[str]:
     """Return the argv that submits ``spec`` detached; secret values never appear in it."""
     argv = ["hf", "jobs", "run", "--detach", "--name", spec.name, "--flavor", spec.flavor, "--timeout", spec.timeout]
+    for port in spec.expose_ports:
+        argv += ["--expose", str(port)]
     if spec.network_group is not None:
         argv += ["--network-group", spec.network_group]
     if spec.network_alias is not None:
@@ -282,19 +288,50 @@ def _evaluate_line(arm: Arm, model: str, trajectories: str, report: str) -> str:
     return f'python -m spacebench_dock.evaluate_docking --base_url "$BASE_URL" {words}'
 
 
+def expose_url(server_job_id: str, port: int = SERVER_PORT) -> str:
+    """Return the private HF Jobs proxy URL for ``port`` on ``server_job_id``."""
+    return f"https://{server_job_id}--{port}.hf.jobs"
+
+
+def _resolve_expose_url(server_job_id: str) -> str:
+    """Read the exposed proxy URL from HF Jobs inspect_job, falling back to the standard URL shape."""
+    try:
+        info = _hub().HfApi().inspect_job(job_id=server_job_id)
+        urls = getattr(getattr(info, "status", None), "expose_urls", None) or []
+        if urls:
+            return str(urls[0]).rstrip("/")
+    except (SystemExit, OSError, ValueError, RuntimeError):
+        pass
+    return expose_url(server_job_id)
+
+
 def client_script(
-    arms: list[Arm], *, model: str, run_id: str, artifact_repo: str, repo_type: str
+    arms: list[Arm],
+    *,
+    model: str,
+    run_id: str,
+    artifact_repo: str,
+    repo_type: str,
+    transport: str = "expose",
 ) -> str:
     """Return the client job's bash script: stage the code, wait for the server, then run and publish each arm."""
     run_dir = f"{RUN_ROOT}/{run_id}"
-    health = (
-        f'for _ in $(seq 1 {HEALTH_POLLS}); do curl -fsS "$BASE_URL/health" >/dev/null && break; '
-        f"sleep {HEALTH_POLL_SECONDS}; done"
-    )
+    auth_curl = 'curl -fsS -H "Authorization: Bearer $VLLM_API_KEY" "$BASE_URL/health"'
+    health = f"for _ in $(seq 1 {HEALTH_POLLS}); do {auth_curl} >/dev/null && break; sleep {HEALTH_POLL_SECONDS}; done"
     publish_cmd = (
         f"python -m spacebench_dock.hf_jobs_runner publish --folder {run_dir} "
         f"--repo {shlex.quote(artifact_repo)} --path_in_repo {run_id} --repo_type {shlex.quote(repo_type)}"
     )
+    if transport == "expose":
+        endpoint_lines = [
+            'export VLLM_API_KEY="$HF_TOKEN"',
+            'export BASE_URL="$VLLM_BASE_URL"',
+        ]
+    else:
+        endpoint_lines = [
+            'export VLLM_API_KEY="$EVAL_API_KEY"',
+            f'export BASE_URL="http://${{HF_NETWORK_GROUP_PREFIX}}{SERVER_ALIAS}:{SERVER_PORT}"',
+        ]
     lines = [
         "set -euo pipefail",
         (
@@ -304,10 +341,9 @@ def client_script(
         "trap cleanup EXIT",
         *stage_lines(),
         f"mkdir -p {run_dir}",
-        'export VLLM_API_KEY="$EVAL_API_KEY"',
-        f'export BASE_URL="http://${{HF_NETWORK_GROUP_PREFIX}}{SERVER_ALIAS}:{SERVER_PORT}"',
+        *endpoint_lines,
         health,
-        'curl -fsS "$BASE_URL/health" >/dev/null',
+        f"{auth_curl} >/dev/null",
         "failed=0",
     ]
     for arm in arms:
@@ -325,39 +361,39 @@ def client_script(
 
 
 def server_spec(args: argparse.Namespace, run_id: str, group: str) -> JobSpec:
-    """Return the vLLM server job, reachable from the client job as ``SERVER_ALIAS`` in ``group``."""
-    serve = " ".join(
-        [
-            "vllm",
-            "serve",
-            shlex.quote(args.model),
-            "--served-model-name",
-            shlex.quote(args.model),
-            "--host",
-            "0.0.0.0",
-            "--port",
-            str(SERVER_PORT),
-            "--dtype",
-            "auto",
-            "--max-model-len",
-            str(SERVER_MAX_MODEL_LEN),
-            "--enable-prefix-caching",
-            "--generation-config",
-            "vllm",
-            "--api-key",
-            '"$EVAL_API_KEY"',
-        ]
-    )
+    """Return the vLLM server job, reached via private ``--expose`` or ``--network-group``."""
+    transport = getattr(args, "transport", "expose")
+    serve_parts = [
+        "vllm",
+        "serve",
+        shlex.quote(args.model),
+        "--served-model-name",
+        shlex.quote(args.model),
+        "--host",
+        "0.0.0.0",
+        "--port",
+        str(SERVER_PORT),
+        "--dtype",
+        "auto",
+        "--max-model-len",
+        str(SERVER_MAX_MODEL_LEN),
+        "--enable-prefix-caching",
+        "--generation-config",
+        "vllm",
+    ]
+    if transport == "network-group":
+        serve_parts += ["--api-key", '"$EVAL_API_KEY"']
     return JobSpec(
         name=f"{JOB_NAME_PREFIX}vllm-{run_id}",
         flavor=args.server_flavor,
         timeout=args.server_timeout,
         image=VLLM_IMAGE,
-        command=["bash", "-lc", serve],
-        secret_names=[HF_TOKEN, EVAL_KEY],
+        command=["bash", "-lc", " ".join(serve_parts)],
+        secret_names=[HF_TOKEN, EVAL_KEY] if transport == "network-group" else [HF_TOKEN],
         env={"VLLM_SERVER_DEV_MODE": "0", "HF_HOME": "/tmp/hf"},
-        network_group=group,
-        network_alias=SERVER_ALIAS,
+        expose_ports=[SERVER_PORT] if transport == "expose" else [],
+        network_group=group if transport == "network-group" else None,
+        network_alias=SERVER_ALIAS if transport == "network-group" else None,
     )
 
 
@@ -368,25 +404,32 @@ def client_spec(
     arms: list[Arm],
     server_job_id: str,
     artifact_repo: str,
+    *,
+    base_url: str | None = None,
 ) -> JobSpec:
-    """Return the client job that runs the arms against the server job in ``group``."""
+    """Return the client job that runs the arms against the server job."""
+    transport = getattr(args, "transport", "expose")
     script = client_script(
         arms,
         model=args.model,
         run_id=run_id,
         artifact_repo=artifact_repo,
         repo_type=args.repo_type,
+        transport=transport,
     )
+    client_env = {"SERVER_JOB_ID": server_job_id}
+    if transport == "expose":
+        client_env["VLLM_BASE_URL"] = base_url or expose_url(server_job_id)
     return JobSpec(
         name=f"{JOB_NAME_PREFIX}client-{run_id}",
         flavor=args.client_flavor,
         timeout=args.client_timeout,
         image=HOPPER_IMAGE,
         command=["bash", "-lc", script],
-        secret_names=[HF_TOKEN, EVAL_KEY],
-        env={"SERVER_JOB_ID": server_job_id},
+        secret_names=[HF_TOKEN, EVAL_KEY] if transport == "network-group" else [HF_TOKEN],
+        env=client_env,
         volumes=[f"{PACKAGE_DIR}:{CODE_MOUNT}:ro"],
-        network_group=group,
+        network_group=group if transport == "network-group" else None,
     )
 
 
@@ -427,7 +470,7 @@ def run_probe(args: argparse.Namespace) -> int:
 
 
 def run_eval(args: argparse.Namespace) -> int:
-    """Serve the model in one job, evaluate it from a second job in the same network group, then cancel the server."""
+    """Serve the model in one job, evaluate it from a second job, then cancel the server."""
     run_id = args.run_id or datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
     group = f"{JOB_NAME_PREFIX}{run_id}"
     arms = suite_arms(args)
@@ -437,11 +480,19 @@ def run_eval(args: argparse.Namespace) -> int:
         server = server_spec(args, run_id, group)
         client = client_spec(args, run_id, group, arms, "<server-job-id>", args.artifact_repo)
         return _dry_run([server, client])
-    env = _resolve_secret_env([HF_TOKEN, EVAL_KEY], {EVAL_KEY: secrets.token_urlsafe(32)})
+    need_eval_key = args.transport == "network-group"
+    extra = {EVAL_KEY: secrets.token_urlsafe(32)} if need_eval_key else None
+    env = _resolve_secret_env([HF_TOKEN, EVAL_KEY] if need_eval_key else [HF_TOKEN], extra)
     server_id = submit(server_spec(args, run_id, group), env)
     print(f"server job {server_id}", flush=True)
     try:
-        client_id = submit(client_spec(args, run_id, group, arms, server_id, args.artifact_repo), env)
+        base_url = _resolve_expose_url(server_id) if args.transport == "expose" else None
+        if base_url:
+            print(f"server url {base_url}", flush=True)
+        client_id = submit(
+            client_spec(args, run_id, group, arms, server_id, args.artifact_repo, base_url=base_url),
+            env,
+        )
         print(f"client job {client_id}", flush=True)
         _wait_and_log(client_id)
     finally:
@@ -491,9 +542,15 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     evaluate.add_argument("--max_turns", type=int, default=600, help="custom only.")
     evaluate.add_argument("--max_tokens", type=int, default=128, help="custom only.")
     evaluate.add_argument("--seed", type=int, default=None, help="custom only: sampling seed.")
+    evaluate.add_argument(
+        "--transport",
+        choices=TRANSPORTS,
+        default="expose",
+        help="How the client reaches vLLM: private --expose proxy (cross-cluster) or --network-group.",
+    )
     evaluate.add_argument("--server_flavor", default="h200")
     evaluate.add_argument("--server_timeout", default="2h")
-    evaluate.add_argument("--client_flavor", default="cpu-xl")
+    evaluate.add_argument("--client_flavor", default="cpu-upgrade")
     evaluate.add_argument("--client_timeout", default="4h")
     evaluate.add_argument("--dry-run", action="store_true", help="Print both job specs as JSON and submit nothing.")
     evaluate.set_defaults(handler=run_eval)
