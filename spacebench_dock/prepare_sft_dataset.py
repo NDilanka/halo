@@ -229,6 +229,7 @@ def prepare_dataset(
     split_seed: int = DEFAULT_SPLIT_SEED,
     replay_jsonl: str | Path | None = None,
     replay_ratio: float = 0.0,
+    max_val_rows: int | None = None,
     check_eval_displays: bool = False,
 ) -> dict[str, Any]:
     """Subsample, flight-split, optionally mix replay, audit, and write ``train.jsonl``/``test.jsonl``/``dataset_meta.json``."""
@@ -303,6 +304,13 @@ def prepare_dataset(
 
     rng = random.Random(f"{split_seed}:shuffle")
     rng.shuffle(train_rows)
+    if max_val_rows is not None and len(val_rows) > max_val_rows:
+        val_rng = random.Random(f"{split_seed}:val_cap")
+        val_rng.shuffle(val_rows)
+        val_rows = val_rows[:max_val_rows]
+        tier_val_counts = defaultdict(int)
+        for row in val_rows:
+            tier_val_counts[f"tier{row['tier']}"] += 1
 
     enc_name = next(iter(encodings)) if len(encodings) == 1 else "ladder16"
     audit = audit_contamination(
@@ -397,6 +405,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--split_seed", type=int, default=DEFAULT_SPLIT_SEED, help="Deterministic split/phase/shuffle seed.")
     parser.add_argument("--replay_jsonl", default=None, help="Optional general-capability JSONL with 'messages' field.")
     parser.add_argument("--replay_ratio", type=float, default=0.0, help="Fraction of final train rows from replay.")
+    parser.add_argument("--max_val_rows", type=int, default=None, help="Optional cap on held-out val rows (e.g. 400).")
     parser.add_argument("--check_eval_displays", action="store_true", help="Check train observations against DEV/TEST displays.")
     parser.add_argument(
         "--materialize_arrow",
@@ -423,6 +432,7 @@ def main(argv: list[str] | None = None) -> int:
         split_seed=args.split_seed,
         replay_jsonl=args.replay_jsonl,
         replay_ratio=args.replay_ratio,
+        max_val_rows=args.max_val_rows,
         check_eval_displays=args.check_eval_displays,
     )
     if args.materialize_arrow is not None:
