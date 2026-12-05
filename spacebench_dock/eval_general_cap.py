@@ -10,6 +10,7 @@ import argparse
 import concurrent.futures
 import importlib
 import json
+import math
 import os
 import random
 import re
@@ -106,6 +107,33 @@ def parse_gsm8k_answer(text: str) -> str | None:
 def has_dock_leak(text: str) -> bool:
     """Return True if a plain-chat response emits SpaceBench docking command grammar."""
     return bool(DOCK_LEAK_RE.search(text) or DOCK_INLINE_RE.search(text))
+
+
+def exact_mcnemar_pvalue(base_items: list[dict[str, Any]], cand_items: list[dict[str, Any]]) -> dict[str, Any]:
+    """Compute exact two-sided McNemar binomial p-value on paired item correctness."""
+    base_map = {int(r["index"]): bool(r["correct"]) for r in base_items}
+    cand_map = {int(r["index"]): bool(r["correct"]) for r in cand_items}
+    shared = sorted(set(base_map) & set(cand_map))
+    b = sum(1 for i in shared if base_map[i] and not cand_map[i])
+    c = sum(1 for i in shared if not base_map[i] and cand_map[i])
+    n_disc = b + c
+    if n_disc == 0:
+        p_val = 1.0
+    else:
+        k = min(b, c)
+        tail = sum(math.comb(n_disc, j) for j in range(k + 1)) / (2**n_disc)
+        p_val = min(1.0, 2.0 * tail)
+    base_acc = sum(1 for i in shared if base_map[i]) / len(shared) if shared else 0.0
+    cand_acc = sum(1 for i in shared if cand_map[i]) / len(shared) if shared else 0.0
+    return {
+        "n_paired": len(shared),
+        "base_only_correct_b": b,
+        "cand_only_correct_c": c,
+        "base_accuracy": round(base_acc, 4),
+        "cand_accuracy": round(cand_acc, 4),
+        "delta_pts": round((cand_acc - base_acc) * 100.0, 2),
+        "mcnemar_exact_p": round(p_val, 6),
+    }
 
 
 def _load_samples(mmlu_n: int, gsm8k_n: int, chat_n: int, seed: int) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[str]]:
@@ -216,11 +244,13 @@ def evaluate_model(
             "total": len(mmlu_res),
             "correct": mmlu_correct,
             "accuracy": round(mmlu_correct / len(mmlu_res), 4) if mmlu_res else None,
+            "items": [{"index": r["index"], "correct": r["correct"]} for r in mmlu_res],
         },
         "gsm8k": {
             "total": len(gsm_res),
             "correct": gsm_correct,
             "accuracy": round(gsm_correct / len(gsm_res), 4) if gsm_res else None,
+            "items": [{"index": r["index"], "correct": r["correct"]} for r in gsm_res],
         },
         "plain_chat": {
             "total": len(chat_res),
