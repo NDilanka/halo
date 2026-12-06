@@ -429,6 +429,9 @@ def inspect_sft_collator(
     config_path: Path,
     *,
     sample_rows: int = DEFAULT_PROBE_INSPECT_ROWS,
+    min_sb_token_share: float | None = None,
+    max_sb_token_share: float | None = None,
+    max_truncated_rows: int | None = None,
 ) -> dict[str, Any]:
     """Inspect real Halo ``DataCollatorForCompletionOnlyLM`` span counts and SpaceBench vs replay unmasked token share."""
     yaml_mod = importlib.import_module("yaml")
@@ -509,7 +512,7 @@ def inspect_sft_collator(
             zero_label_rows += 1
 
         src = str(row.get("source") or "").lower()
-        if src == "replay":
+        if src == "replay" or src.startswith("replay_") or src.endswith("_replay"):
             is_replay = True
         elif src:
             is_replay = False
@@ -563,6 +566,13 @@ def inspect_sft_collator(
         raise SystemExit(
             f"train_on_last_assistant_only=False but max SpaceBench spans/row was {max(sb_spans)} (< 2)"
         )
+    if max_truncated_rows is not None and truncated_rows > max_truncated_rows:
+        raise SystemExit(f"inspect-collator found {truncated_rows} truncated row(s) (> {max_truncated_rows})")
+    sb_share = summary["spacebench_loss_token_share"]
+    if min_sb_token_share is not None and sb_share < min_sb_token_share:
+        raise SystemExit(f"inspect-collator spacebench_loss_token_share {sb_share:.4f} < {min_sb_token_share:.4f}")
+    if max_sb_token_share is not None and sb_share > max_sb_token_share:
+        raise SystemExit(f"inspect-collator spacebench_loss_token_share {sb_share:.4f} > {max_sb_token_share:.4f}")
     return summary
 
 
@@ -1163,13 +1173,21 @@ def sft_script(args: argparse.Namespace, run_id: str, config_relpath: str) -> st
     inspect_rows = int(inspect_rows_arg) if inspect_rows_arg is not None else (DEFAULT_PROBE_INSPECT_ROWS if args.probe else 0)
     inspect_lines: list[str] = []
     if inspect_rows > 0:
-        inspect_lines = [
-            (
-                f"python -m spacebench_dock.hf_jobs_runner inspect-collator "
-                f"--data_dir {shlex.quote(data_dir)} --config {shlex.quote(resolved_cfg)} "
-                f"--sample_rows {inspect_rows}"
-            )
-        ]
+        inspect_cmd = (
+            f"python -m spacebench_dock.hf_jobs_runner inspect-collator "
+            f"--data_dir {shlex.quote(data_dir)} --config {shlex.quote(resolved_cfg)} "
+            f"--sample_rows {inspect_rows}"
+        )
+        min_sb = getattr(args, "min_sb_token_share", None)
+        max_sb = getattr(args, "max_sb_token_share", None)
+        max_trunc = getattr(args, "max_truncated_rows", None)
+        if min_sb is not None:
+            inspect_cmd += f" --min_sb_token_share {float(min_sb)}"
+        if max_sb is not None:
+            inspect_cmd += f" --max_sb_token_share {float(max_sb)}"
+        if max_trunc is not None:
+            inspect_cmd += f" --max_truncated_rows {int(max_trunc)}"
+        inspect_lines = [inspect_cmd]
 
     patch_cfg_code = (
         "import json, pathlib, yaml; "
@@ -1323,7 +1341,14 @@ def run_prepare_warm_start(args: argparse.Namespace) -> int:
 
 def run_inspect_collator(args: argparse.Namespace) -> int:
     """Inspect Halo DataCollatorForCompletionOnlyLM spans and SpaceBench vs replay unmasked token share."""
-    inspect_sft_collator(Path(args.data_dir), Path(args.config), sample_rows=args.sample_rows)
+    inspect_sft_collator(
+        Path(args.data_dir),
+        Path(args.config),
+        sample_rows=args.sample_rows,
+        min_sb_token_share=args.min_sb_token_share,
+        max_sb_token_share=args.max_sb_token_share,
+        max_truncated_rows=args.max_truncated_rows,
+    )
     return 0
 
 
@@ -1490,6 +1515,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=None,
         help="Sample N rows with Halo DataCollatorForCompletionOnlyLM before launch (default: 2000 on --probe, else 0).",
     )
+    sft.add_argument("--min_sb_token_share", type=float, default=None, help="Fail-fast min SpaceBench loss token share.")
+    sft.add_argument("--max_sb_token_share", type=float, default=None, help="Fail-fast max SpaceBench loss token share.")
+    sft.add_argument("--max_truncated_rows", type=int, default=None, help="Fail-fast max truncated rows in collator probe.")
     sft.add_argument("--dry-run", action="store_true", help="Print the job spec as JSON and submit nothing.")
     sft.set_defaults(handler=run_sft)
     orphans = commands.add_parser("check-orphans", help="List eval and SFT jobs on the account for manual cancellation.")
@@ -1533,6 +1561,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     inspect.add_argument("--data_dir", required=True)
     inspect.add_argument("--config", required=True)
     inspect.add_argument("--sample_rows", type=int, default=DEFAULT_PROBE_INSPECT_ROWS)
+    inspect.add_argument("--min_sb_token_share", type=float, default=None)
+    inspect.add_argument("--max_sb_token_share", type=float, default=None)
+    inspect.add_argument("--max_truncated_rows", type=int, default=None)
     inspect.set_defaults(handler=run_inspect_collator)
     return parser.parse_args(argv)
 
