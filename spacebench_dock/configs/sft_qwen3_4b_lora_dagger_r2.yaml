@@ -1,0 +1,49 @@
+# Halo SFT LoRA config for SpaceBench Dock Redesigned DAgger Round 2 (TASK-17).
+# Warm-starts from dagger_r1_100 (checkpoint-1566), train_on_last_assistant_only=true,
+# anti-chatter takeover-tail DAgger R2 + Base self-distilled CoT replay.
+model_name_or_path: Qwen/Qwen3-4B-Instruct-2507
+dataset: /tmp/data_arrow
+conversation_field: messages
+assistant_message_template: "<|im_start|>assistant\n"
+output_dir: /tmp/outputs/dagger-r2-v1
+
+use_peft: true
+lora_r: 64
+lora_alpha: 128
+lora_target_modules:
+  - q_proj
+  - k_proj
+  - v_proj
+  - o_proj
+  - gate_proj
+  - up_proj
+  - down_proj
+
+train_on_completions_only: true
+train_on_last_assistant_only: true
+packing: false
+max_length: 4096
+
+num_train_epochs: 1.0
+per_device_train_batch_size: 4
+per_device_eval_batch_size: 4
+gradient_accumulation_steps: 4
+learning_rate: 3.0e-5
+lr_scheduler_type: cosine
+warmup_steps: 50
+seed: 42
+
+eval_strategy: steps
+eval_steps: 250
+save_strategy: steps
+save_steps: 750
+save_total_limit: 5
+save_only_model: true
+
+logging_steps: 1
+logging_first_step: true
+dataloader_num_workers: 4
+gradient_checkpointing_kwargs:
+  use_reentrant: false
+generate_eval_examples: false
+report_to: none

@@ -803,7 +803,16 @@ def client_script(
     kill_gate_min_strict: int = 1,
     kill_gate_min_holds: int | None = None,
     general_cap_models: list[str] | None = None,
+    gencap_mmlu_n: int = 500,
     gencap_gsm8k_n: int = 200,
+    gencap_gsm8k_unseen_n: int = 0,
+    gencap_chat_n: int = 100,
+    gencap_threads: int = 32,
+    self_distill_base: bool = False,
+    self_distill_gsm8k_n: int = 1800,
+    self_distill_chat_n: int = 600,
+    self_distill_mmlu_n: int = 300,
+    gencap_before_docking: bool = False,
 ) -> str:
     """Return the client job's bash script: stage the code, wait for the server, then run and publish each arm."""
     run_dir = f"{RUN_ROOT}/{run_id}"
@@ -837,6 +846,30 @@ def client_script(
         f"{auth_curl} >/dev/null",
         "failed=0",
     ]
+    if self_distill_base:
+        sd_out = f"{run_dir}/self_distill"
+        lines += [
+            f'sd_rc=0; python -m spacebench_dock.generate_self_distill --base_url "$BASE_URL" '
+            f"--model {shlex.quote(model)} --output_dir {shlex.quote(sd_out)} "
+            f"--gsm8k_train_n {int(self_distill_gsm8k_n)} --chat_train_n {int(self_distill_chat_n)} "
+            f"--mmlu_train_n {int(self_distill_mmlu_n)} --threads 64 || sd_rc=$?",
+            publish_cmd,
+            'if [ "$sd_rc" -ne 0 ]; then failed=1; fi',
+        ]
+    gencap_block: list[str] = []
+    for g_model in general_cap_models or []:
+        g_out = f"{run_dir}/gencap_{_safe_slug(g_model)}.json"
+        gencap_block += [
+            f'g_rc=0; python -m spacebench_dock.eval_general_cap --base_url "$BASE_URL" '
+            f"--model {shlex.quote(g_model)} --mmlu_n {int(gencap_mmlu_n)} "
+            f"--gsm8k_n {int(gencap_gsm8k_n)} --gsm8k_unseen_n {int(gencap_gsm8k_unseen_n)} "
+            f"--chat_n {int(gencap_chat_n)} --threads {int(gencap_threads)} "
+            f"--report_json {shlex.quote(g_out)} || g_rc=$?",
+            publish_cmd,
+            'if [ "$g_rc" -ne 0 ]; then failed=1; fi',
+        ]
+    if gencap_before_docking and gencap_block:
+        lines += gencap_block
     models_to_eval = list(eval_models) if eval_models else [model]
     multi = len(models_to_eval) > 1
     for m_idx, target_model in enumerate(models_to_eval):
@@ -871,14 +904,8 @@ def client_script(
                 "sys.exit(0 if ok else 2)"
             )
             lines.append(_py(gate_code))
-    for g_model in general_cap_models or []:
-        g_out = f"{run_dir}/gencap_{_safe_slug(g_model)}.json"
-        lines += [
-            f'g_rc=0; python -m spacebench_dock.eval_general_cap --base_url "$BASE_URL" '
-            f"--model {shlex.quote(g_model)} --gsm8k_n {int(gencap_gsm8k_n)} --report_json {shlex.quote(g_out)} || g_rc=$?",
-            publish_cmd,
-            'if [ "$g_rc" -ne 0 ]; then failed=1; fi',
-        ]
+    if not gencap_before_docking and gencap_block:
+        lines += gencap_block
     lines.append('exit "$failed"')
     return "\n".join(lines) + "\n"
 
@@ -966,7 +993,16 @@ def client_spec(
         kill_gate_min_strict=int(getattr(args, "kill_gate_min_strict", 1)),
         kill_gate_min_holds=getattr(args, "kill_gate_min_holds", None),
         general_cap_models=getattr(args, "general_cap_models", None),
+        gencap_mmlu_n=int(getattr(args, "gencap_mmlu_n", 500)),
         gencap_gsm8k_n=int(getattr(args, "gencap_gsm8k_n", 200)),
+        gencap_gsm8k_unseen_n=int(getattr(args, "gencap_gsm8k_unseen_n", 0)),
+        gencap_chat_n=int(getattr(args, "gencap_chat_n", 100)),
+        gencap_threads=int(getattr(args, "gencap_threads", 32)),
+        self_distill_base=bool(getattr(args, "self_distill_base", False)),
+        self_distill_gsm8k_n=int(getattr(args, "self_distill_gsm8k_n", 1800)),
+        self_distill_chat_n=int(getattr(args, "self_distill_chat_n", 600)),
+        self_distill_mmlu_n=int(getattr(args, "self_distill_mmlu_n", 300)),
+        gencap_before_docking=bool(getattr(args, "gencap_before_docking", False)),
     )
     client_env = {"SERVER_JOB_ID": server_job_id}
     if transport == "expose":
@@ -1020,11 +1056,25 @@ def run_probe(args: argparse.Namespace) -> int:
     return 0
 
 
+def _assert_lora_docking_contract(args: argparse.Namespace, arms: list[Arm]) -> None:
+    """Hard-assert ladder16 + concise whenever evaluating SpaceBench LoRA adapters."""
+    if not getattr(args, "lora_modules", None) or getattr(args, "allow_non_ladder16_lora", False):
+        return
+    for arm in arms:
+        if arm.encoding != "ladder16" or arm.system_instruction != "concise":
+            raise SystemExit(
+                f"REFUSED: LoRA docking arm {arm.name!r} has encoding={arm.encoding!r}, "
+                f"system_instruction={arm.system_instruction!r}; SpaceBench LoRA adapters require "
+                f"--encoding ladder16 --system_instruction concise (pass --allow_non_ladder16_lora to override)."
+            )
+
+
 def run_eval(args: argparse.Namespace) -> int:
     """Serve the model in one job, evaluate it from a second job, then cancel the server."""
     run_id = args.run_id or datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
     group = f"{JOB_NAME_PREFIX}{run_id}"
     arms = suite_arms(args)
+    _assert_lora_docking_contract(args, arms)
     if args.artifact_repo is None:
         raise SystemExit("--artifact_repo is required: the client job publishes each arm to it")
     if args.dry_run:
@@ -1414,11 +1464,30 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=None,
         help="Run eval_general_cap (MMLU/GSM8K/chat) for each listed model/adapter.",
     )
+    evaluate.add_argument("--gencap_mmlu_n", type=int, default=500, help="Number of MMLU items (default: 500).")
     evaluate.add_argument(
         "--gencap_gsm8k_n",
         type=int,
         default=200,
         help="Number of GSM8K items for eval_general_cap (default: 200).",
+    )
+    evaluate.add_argument(
+        "--gencap_gsm8k_unseen_n",
+        type=int,
+        default=0,
+        help="Number of GSM8K items evaluated under the unseen prompt wording (default: 0).",
+    )
+    evaluate.add_argument("--gencap_chat_n", type=int, default=100, help="Number of Plain Chat items (default: 100).")
+    evaluate.add_argument("--gencap_threads", type=int, default=32, help="Concurrency for eval_general_cap.")
+    evaluate.add_argument("--gencap_before_docking", action="store_true", help="Run eval_general_cap before docking arms.")
+    evaluate.add_argument("--self_distill_base", action="store_true", help="Run generate_self_distill on --model first.")
+    evaluate.add_argument("--self_distill_gsm8k_n", type=int, default=1800)
+    evaluate.add_argument("--self_distill_chat_n", type=int, default=600)
+    evaluate.add_argument("--self_distill_mmlu_n", type=int, default=300)
+    evaluate.add_argument(
+        "--allow_non_ladder16_lora",
+        action="store_true",
+        help="Explicit opt-out of the hard ladder16+concise guard for LoRA docking evals.",
     )
     evaluate.add_argument("--server_flavor", default="h200")
     evaluate.add_argument("--server_timeout", default="2h")

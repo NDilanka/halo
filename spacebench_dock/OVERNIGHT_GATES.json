@@ -1,8 +1,8 @@
 {
-  "schema_version": 3,
+  "schema_version": 4,
   "registered_at_utc": "2026-12-05T17:00:00Z",
-  "amended_at_utc": "2026-12-06T06:05:00Z",
-  "source_plan": "overnight-master-plan.md + sft-v1-results.md + sft-v2-results.md (Option A approved by user via AskUser call_372cdf494ac660b0_0)",
+  "amended_at_utc": "2026-12-06T13:05:00Z",
+  "source_plan": "overnight-master-plan.md + sft-v1-results.md + sft-v2-results.md + dagger-r1-results.md (TASK-17 Redesigned DAgger Round 2 approved by user via AskUser call_b313647d1b05253a_0)",
   "model_id": "Qwen/Qwen3-4B-Instruct-2507",
   "track": "ft-hf",
   "contract": {
@@ -19,100 +19,111 @@
     "ffi_library_sha256": "5537cda507f5003ab6449654174c75d1056862bdb7974a4057f0c94c5f097acd"
   },
   "budget_usd": {
+    "total_budget_usd": 150.0,
     "starting_remaining_usd": 147.0,
-    "max_automatic_overnight_spend_usd": 91.5,
     "held_final_test180_usd": 7.0,
     "hard_reserve_usd": 40.0,
     "sft_v1_actual_cumulative_usd": 42.45,
     "sft_v2_actual_phase_usd": 26.26,
-    "cumulative_before_dagger_r1_usd": 68.71,
-    "dagger_r1_hard_cap_usd": 18.0,
-    "cumulative_ceiling_after_dagger_r1_usd": 86.71,
+    "dagger_r1_actual_phase_usd": 16.61,
+    "cumulative_before_dagger_r2_usd": 85.32,
+    "dagger_r2_hard_cap_usd": 18.0,
+    "cumulative_ceiling_after_dagger_r2_usd": 103.32,
     "line_caps_usd": {
       "sft_v1_actual": 42.45,
       "sft_v2_actual": 26.26,
-      "D1_dagger_rollouts_240": 3.5,
-      "D3_dagger_r1_train": 10.0,
-      "D4_dagger_r1_evals": 4.5,
-      "G_final_test180_held": 7.0,
-      "grpo": 0.0
+      "dagger_r1_actual": 16.61,
+      "R2_0_1_self_distill_diag_rollouts": 4.5,
+      "R2_3_dagger_r2_train": 9.5,
+      "R2_4_dagger_r2_evals": 4.0,
+      "G_final_test180_held": 7.0
     }
   },
   "sft_v1_outcomes": {
     "B25_early_kill_gate": "FAIL (0/60 strict)",
-    "dev60_curve_strict": {
-      "ckpt25": 0,
-      "ckpt50": 0,
-      "ckpt75": 0,
-      "ckpt100": 2
-    },
-    "C_general_capability_gate": "PASS (MMLU +3.60 pp p=0.0328 gain, GSM8K -2.00 pp p=0.5235, 0/100 dock leaks)",
-    "F_classical_ablation": "CUT (B25 failed)",
-    "D_dagger_round1_v1": "HALTED (<50% stop rule; replaced by SFT-v2 -> Option A DAgger R1)"
+    "dev60_curve_strict": { "ckpt25": 0, "ckpt50": 0, "ckpt75": 0, "ckpt100": 2 },
+    "C_general_capability_gate": "PASS (MMLU +3.60 pp p=0.0328, GSM8K -2.00 pp p=0.5235, 0/100 dock leaks)"
   },
   "sft_v2_outcomes": {
-    "sft_v2_probe": "PASS (5.0 spans/row, 91.37% SB / 8.63% replay, clean ckpt100 warm-start, 0 NaNs)",
-    "sft_v2_train": "COMPLETED 3,770/3,770 steps (15,611s H200 = $21.68, eval_loss 0.1369 -> 0.0919, 96.32% tok acc)",
-    "dev60_curve_strict": {
-      "v2_50": 0,
-      "v2_75": 4,
-      "v2_100": 7
-    },
+    "sft_v2_train": "COMPLETED 3,770/3,770 steps (15,611s H200 = $21.68, eval_loss 0.1369 -> 0.0919)",
+    "dev60_curve_strict": { "v2_50": 0, "v2_75": 4, "v2_100": 7 },
     "v2_100_holds_ge1": 39,
     "v2_100_holds_3": 10,
-    "v2_100_valid_rate": 0.99985,
-    "sft_v2_end_gate": "FAIL (7/60 < 15/60; halted automatic GPU spend)",
-    "C_general_capability_gate": "FAIL (MMLU +3.20 pp p=0.0929 PASS, Plain Chat 0/100 leaks PASS, GSM8K -5.50 pp p=0.0522 FAIL >= 3.0 pp)",
-    "user_override": "Option A explicitly approved by user via AskUser call_372cdf494ac660b0_0 ($18.00 hard cap, automatic fallback to v2_100)"
+    "C_general_capability_gate": "FAIL (MMLU +3.20 pp PASS, Plain Chat 0/100 leaks PASS, GSM8K -5.50 pp n=200 FAIL)"
+  },
+  "dagger_r1_outcomes": {
+    "phase_actual_usd": 16.61,
+    "D1_rollouts_240": "36/240 (15.0%) strict on DAGGER_SEEDS 40000..40039 ($3.99)",
+    "D3_train": "COMPLETED 1,566/1,566 steps (6,444s H200 = $8.95, monotonic eval_loss 0.1273 -> 0.1058, 63.84% SB / 36.16% replay)",
+    "dev60_curve_strict_ladder16": { "dagger_r1_50": 11, "dagger_r1_100": 20 },
+    "dagger_r1_100_by_tier": { "T1": 10, "T2": 7, "T3": 0, "T4": 2, "T5": 0, "T6": 1 },
+    "dagger_r1_100_holds_ge1": 59,
+    "dagger_r1_100_holds_3": 30,
+    "dagger_r1_100_valid_rate": 1.0,
+    "paired_mcnemar_vs_v2_100": { "both": 5, "gained": 15, "lost": 2, "exact_p": 0.00235 },
+    "C_general_capability_gate_n500": "FAIL on GSM8K only (MMLU +4.00 pp p=0.0225 PASS, Plain Chat 0/100 leaks PASS, GSM8K -7.60 pp 445->407/500 p=0.00013 FAIL)",
+    "user_decision": "Approved redesigned DAgger Round 2 (TASK-17, $18.00 hard cap) with fallback = dagger_r1_100 (AskUser call_b313647d1b05253a_0)"
   },
   "gates": {
-    "D1_dagger_rollouts_240": {
-      "budget_cap_usd": 3.5,
+    "R2_0_1_self_distill_diag_and_rollouts": {
+      "budget_cap_usd": 4.5,
       "flavor": "h200",
-      "adapter": "ThecodebtwHGF/qwen3-4b-spacebench-sft-rule4:sft-rule4-v2/checkpoint-3770",
-      "tiers": [1, 2, 3, 4, 5, 6],
-      "dagger_seed_range": [40000, 40039],
-      "flights": 240,
+      "single_combined_server": true,
+      "adapter": "ThecodebtwHGF/qwen3-4b-spacebench-sft-rule4:dagger-r1-v2/checkpoint-1566",
+      "hard_assert_encoding": "ladder16",
+      "hard_assert_system_instruction": "concise",
       "temperature": 0.0,
+      "self_distill_gsm8k_train_n": 1800,
+      "self_distill_chat_train_n": 600,
+      "self_distill_mmlu_train_n": 300,
+      "self_distill_max_tokens": 1024,
+      "diag_gsm8k_full_n": 1319,
+      "diag_gsm8k_unseen_n": 200,
+      "save_raw_completions": true,
+      "dagger_r2_seed_range": [50000, 50039],
+      "rollout_flights": 240,
       "artifact_repo": "ThecodebtwHGF/spacebench-evals",
-      "artifact_subdir": "dagger-r1-rollouts-240",
-      "local_dir": "/tmp/dagger_r1/rollouts_240"
+      "artifact_subdir": "dagger-r2-rollouts-240"
     },
-    "D2_dagger_dataset_cpu_audit": {
+    "R2_2_dagger_r2_dataset_cpu_audit": {
       "dataset_repo": "ThecodebtwHGF/spacebench-sft-rule4",
-      "dataset_subdir": "dagger_r1_v2",
-      "filter_to_rule4_strict_dockable_states": true,
+      "dataset_subdir": "dagger_r2_v1",
+      "anti_chatter_selection": "impulse_waste_and_reversal_plus_10_15_turn_teacher_takeover_tails",
+      "max_large_burn_share_35_245m": 0.15,
       "spacebench_unmasked_token_share_range": [0.6, 0.7],
       "replay_unmasked_token_share_range": [0.3, 0.4],
-      "include_uncapped_math_cot_replay": true,
-      "include_all_expert_opening_windows": true,
+      "base_self_distilled_cot_replay_required": true,
       "zero_contamination_required": true,
-      "on_fail": "halt_before_D3_gpu_spend"
+      "zero_truncations_required": true,
+      "on_fail": "halt_before_R2_3_gpu_spend"
     },
-    "D3_dagger_r1_train": {
-      "budget_cap_usd": 10.0,
+    "R2_3_dagger_r2_train": {
+      "budget_cap_usd": 9.5,
       "flavor": "h200",
-      "warm_start_adapter": "ThecodebtwHGF/qwen3-4b-spacebench-sft-rule4:sft-rule4-v2/checkpoint-3770",
+      "warm_start_adapter": "ThecodebtwHGF/qwen3-4b-spacebench-sft-rule4:dagger-r1-v2/checkpoint-1566",
       "train_on_last_assistant_only": true,
-      "learning_rate": 5e-05,
       "max_length": 4096,
       "live_watch_checkpoints": true,
-      "fifty_pct_kill_if_dev60_strict_lt": 7,
-      "fifty_pct_kill_if_t1_slow_contacts_gt": 1
+      "mid_ckpt_kill_only_if_dev60_strict_lt": 14
     },
-    "D4_dagger_r1_evals_and_ship_gate": {
-      "budget_cap_usd": 4.5,
+    "R2_4_dagger_r2_evals_and_ship_gate": {
+      "budget_cap_usd": 4.0,
+      "hard_assert_encoding": "ladder16",
+      "hard_assert_system_instruction": "concise",
       "eval_suite": "dev-60",
-      "run_dev180_x2_if_beats_v2_100": true,
       "paired_gencap": {
         "mmlu_items": 500,
-        "gsm8k_items_min": 500,
-        "plain_chat_items": 100
+        "gsm8k_items": 1319,
+        "gsm8k_unseen_prompt_items": 200,
+        "plain_chat_items": 100,
+        "save_raw_completions": true
       },
-      "ship_only_if_strict_gt": 7,
-      "ship_only_if_gsm8k_drop_lt_pts": 3.0,
+      "ship_only_if_dev60_strict_ge": 20,
+      "ship_only_if_gsm8k_1319_drop_lt_pts": 3.0,
+      "ship_only_if_mmlu_500_drop_lt_pts": 3.0,
       "ship_only_if_dock_leaks_eq": 0,
-      "on_fail": "automatic_fallback_to_v2_100"
+      "optional_dev180_x2_winner_only_if_both_gates_pass_within_cap": true,
+      "on_fail": "fallback_to_dagger_r1_100_with_gsm8k_disclosed"
     },
     "G_final_test180": {
       "held_for_user_approval": true,

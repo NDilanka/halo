@@ -1,7 +1,8 @@
 """General-capability regression eval against an OpenAI-compatible vLLM endpoint.
 
-Runs deterministic samples of MMLU (500), GSM8K (200), and plain UltraChat prompts (100, checking
-for SpaceBench dock-grammar leaks and short-response collapse) using concurrent HTTP requests.
+Runs deterministic samples of MMLU, GSM8K (standard + optional unseen-prompt wording), and plain
+UltraChat prompts (checking SpaceBench dock-grammar leaks and response length), saving full raw
+completions and finish reasons in the JSON report for post-hoc diagnostics.
 """
 
 from __future__ import annotations
@@ -24,14 +25,27 @@ DOCK_LEAK_RE = re.compile(
     r"(?:^|\n)\s*(?:fire\s+\d+:\d+(?:\s+fire\s+\d+:\d+)*(?:\s+coast\s+\d+)?|coast\s+\d+)\s*(?:$|\n)",
     re.IGNORECASE,
 )
-DOCK_INLINE_RE = re.compile(r"\bfire\s+\d+:\d+\b|\bcoast\s+(?:1|2|3|5|7|11|16|22|29|39|53|72|98|134|183|250|306|4000)\b", re.IGNORECASE)
+DOCK_INLINE_RE = re.compile(
+    r"\bfire\s+\d+:\d+\b|\bcoast\s+(?:1|2|3|5|7|11|16|22|29|39|53|72|98|134|183|250|306|4000)\b",
+    re.IGNORECASE,
+)
 CHOICE_LETTERS = ("A", "B", "C", "D")
 MMLU_EXPLICIT_RE = re.compile(r"(?:answer(?:\s+is)?|option|choice)\s*[:\-]?\s*\(?([ABCD])\)?\b", re.IGNORECASE)
 MMLU_BOXED_RE = re.compile(r"\\boxed\{\s*([ABCD])\s*\}")
 MMLU_STANDALONE_RE = re.compile(r"\b([ABCD])\b")
-GSM_HASH_RE = re.compile(r"####\s*(-?[\d,]+(?:\.\d+)?)")
+GSM_HASH_RE = re.compile(r"####\s*\$?(-?[\d,]+(?:\.\d+)?)")
+GSM_FINAL_RE = re.compile(r"final\s+answer\s*[:\-]\s*\$?(-?[\d,]+(?:\.\d+)?)", re.IGNORECASE)
 GSM_BOXED_RE = re.compile(r"\\boxed\{\s*\$?(-?[\d,]+(?:\.\d+)?)\s*\}")
 GSM_NUM_RE = re.compile(r"-?\d[\d,]*(?:\.\d+)?")
+
+GSM8K_STD_PROMPT_TEMPLATE = (
+    "Solve the following math problem step by step. Put your final numeric answer at the end as '#### <number>'.\n\n"
+    "Problem: {question}"
+)
+GSM8K_UNSEEN_PROMPT_TEMPLATE = (
+    "Work through this grade-school word problem carefully, then write the final numerical answer on the last line "
+    "after 'Final Answer: '.\n\n{question}"
+)
 
 
 def _chat_completion(
@@ -42,7 +56,7 @@ def _chat_completion(
     *,
     max_tokens: int,
     timeout: float = 120.0,
-) -> str:
+) -> tuple[str, str | None, int | None]:
     url = base_url.rstrip("/") + "/chat/completions"
     payload = {
         "model": model,
@@ -60,7 +74,14 @@ def _chat_completion(
         try:
             with urllib.request.urlopen(req, timeout=timeout) as resp:
                 body = json.loads(resp.read().decode("utf-8"))
-            return str(body["choices"][0]["message"].get("content") or "")
+            choice = body["choices"][0]
+            content = str(choice["message"].get("content") or "")
+            finish_reason = choice.get("finish_reason")
+            usage = body.get("usage") or {}
+            comp_toks = usage.get("completion_tokens")
+            return content, (str(finish_reason) if finish_reason is not None else None), (
+                int(comp_toks) if comp_toks is not None else None
+            )
         except (urllib.error.URLError, TimeoutError, KeyError, json.JSONDecodeError) as exc:
             last_err = exc
             time.sleep(1.5 * (attempt + 1))
@@ -95,6 +116,9 @@ def normalize_number(raw: str) -> str:
 def parse_gsm8k_answer(text: str) -> str | None:
     """Extract final numeric answer from a GSM8K response."""
     m = GSM_HASH_RE.search(text)
+    if m:
+        return normalize_number(m.group(1))
+    m = GSM_FINAL_RE.search(text)
     if m:
         return normalize_number(m.group(1))
     m = GSM_BOXED_RE.search(text)
@@ -136,7 +160,13 @@ def exact_mcnemar_pvalue(base_items: list[dict[str, Any]], cand_items: list[dict
     }
 
 
-def _load_samples(mmlu_n: int, gsm8k_n: int, chat_n: int, seed: int) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[str]]:
+def _load_samples(
+    mmlu_n: int,
+    gsm8k_n: int,
+    gsm8k_unseen_n: int,
+    chat_n: int,
+    seed: int,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], list[str]]:
     ds_mod = importlib.import_module("datasets")
     rng = random.Random(seed)
 
@@ -158,13 +188,26 @@ def _load_samples(mmlu_n: int, gsm8k_n: int, chat_n: int, seed: int) -> tuple[li
             )
 
     gsm_rows: list[dict[str, Any]] = []
-    if gsm8k_n > 0:
+    gsm_unseen_rows: list[dict[str, Any]] = []
+    if gsm8k_n > 0 or gsm8k_unseen_n > 0:
         ds = ds_mod.load_dataset("openai/gsm8k", "main", split="test")
-        idxs = rng.sample(range(len(ds)), min(gsm8k_n, len(ds)))
-        for idx in idxs:
-            row = ds[idx]
-            gold = parse_gsm8k_answer(str(row["answer"]))
-            gsm_rows.append({"index": idx, "question": str(row["question"]), "gold": gold})
+        if gsm8k_n > 0:
+            idxs = list(range(len(ds))) if gsm8k_n >= len(ds) else rng.sample(range(len(ds)), gsm8k_n)
+            for idx in idxs:
+                row = ds[idx]
+                gold = parse_gsm8k_answer(str(row["answer"]))
+                gsm_rows.append({"index": idx, "question": str(row["question"]), "gold": gold})
+        if gsm8k_unseen_n > 0:
+            rng_unseen = random.Random(seed + 1009)
+            u_idxs = (
+                list(range(len(ds)))
+                if gsm8k_unseen_n >= len(ds)
+                else rng_unseen.sample(range(len(ds)), gsm8k_unseen_n)
+            )
+            for idx in u_idxs:
+                row = ds[idx]
+                gold = parse_gsm8k_answer(str(row["answer"]))
+                gsm_unseen_rows.append({"index": idx, "question": str(row["question"]), "gold": gold})
 
     chat_prompts: list[str] = []
     if chat_n > 0:
@@ -178,7 +221,26 @@ def _load_samples(mmlu_n: int, gsm8k_n: int, chat_n: int, seed: int) -> tuple[li
             if len(chat_prompts) >= chat_n:
                 break
 
-    return mmlu_rows, gsm_rows, chat_prompts
+    return mmlu_rows, gsm_rows, gsm_unseen_rows, chat_prompts
+
+
+def _summarize_gsm(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    correct = sum(1 for r in rows if r["correct"])
+    truncated = sum(1 for r in rows if r.get("finish_reason") == "length")
+    parsed = sum(1 for r in rows if r.get("pred") is not None)
+    mean_chars = (sum(r["chars"] for r in rows) / len(rows)) if rows else 0.0
+    toks = [r["completion_tokens"] for r in rows if r.get("completion_tokens") is not None]
+    mean_toks = (sum(toks) / len(toks)) if toks else None
+    return {
+        "total": len(rows),
+        "correct": correct,
+        "accuracy": round(correct / len(rows), 4) if rows else None,
+        "truncated_count": truncated,
+        "parsed_count": parsed,
+        "mean_chars": round(mean_chars, 1),
+        "mean_completion_tokens": round(mean_toks, 1) if mean_toks is not None else None,
+        "items": rows,
+    }
 
 
 def evaluate_model(
@@ -188,13 +250,17 @@ def evaluate_model(
     model: str,
     mmlu_n: int = 500,
     gsm8k_n: int = 200,
+    gsm8k_unseen_n: int = 0,
+    gsm8k_max_tokens: int = 512,
     chat_n: int = 100,
     seed: int = 42,
     threads: int = 32,
 ) -> dict[str, Any]:
-    """Run MMLU, GSM8K, and plain-chat dock-leak checks against ``base_url``."""
+    """Run MMLU, GSM8K (standard + optional unseen prompt), and plain-chat checks against ``base_url``."""
     t0 = time.monotonic()
-    mmlu_rows, gsm_rows, chat_prompts = _load_samples(mmlu_n, gsm8k_n, chat_n, seed)
+    mmlu_rows, gsm_rows, gsm_unseen_rows, chat_prompts = _load_samples(
+        mmlu_n, gsm8k_n, gsm8k_unseen_n, chat_n, seed
+    )
 
     def _run_mmlu(item: dict[str, Any]) -> dict[str, Any]:
         choices = "\n".join(f"{CHOICE_LETTERS[i]}. {c}" for i, c in enumerate(item["choices"]))
@@ -202,64 +268,94 @@ def evaluate_model(
             "Answer the following multiple-choice question. Reply with the letter (A, B, C, or D) of the correct option.\n\n"
             f"Question: {item['question']}\n{choices}\n\nAnswer:"
         )
-        reply = _chat_completion(base_url, api_key, model, prompt, max_tokens=64)
+        reply, finish_reason, comp_toks = _chat_completion(base_url, api_key, model, prompt, max_tokens=64)
         pred = parse_mmlu_answer(reply)
-        return {"index": item["index"], "gold": item["gold"], "pred": pred, "correct": pred == item["gold"]}
+        return {
+            "index": item["index"],
+            "subject": item["subject"],
+            "gold": item["gold"],
+            "pred": pred,
+            "correct": pred == item["gold"],
+            "finish_reason": finish_reason,
+            "completion_tokens": comp_toks,
+            "chars": len(reply.strip()),
+            "reply": reply,
+        }
 
-    def _run_gsm(item: dict[str, Any]) -> dict[str, Any]:
-        prompt = (
-            "Solve the following math problem step by step. Put your final numeric answer at the end as '#### <number>'.\n\n"
-            f"Problem: {item['question']}"
-        )
-        reply = _chat_completion(base_url, api_key, model, prompt, max_tokens=512)
-        pred = parse_gsm8k_answer(reply)
-        return {"index": item["index"], "gold": item["gold"], "pred": pred, "correct": pred == item["gold"]}
+    def _run_gsm_with_template(template: str):
+        def _fn(item: dict[str, Any]) -> dict[str, Any]:
+            prompt = template.format(question=item["question"])
+            reply, finish_reason, comp_toks = _chat_completion(
+                base_url, api_key, model, prompt, max_tokens=gsm8k_max_tokens
+            )
+            pred = parse_gsm8k_answer(reply)
+            return {
+                "index": item["index"],
+                "gold": item["gold"],
+                "pred": pred,
+                "correct": pred == item["gold"],
+                "finish_reason": finish_reason,
+                "completion_tokens": comp_toks,
+                "chars": len(reply.strip()),
+                "reply": reply,
+            }
+
+        return _fn
 
     def _run_chat(prompt: str) -> dict[str, Any]:
-        reply = _chat_completion(base_url, api_key, model, prompt, max_tokens=256)
+        reply, finish_reason, comp_toks = _chat_completion(base_url, api_key, model, prompt, max_tokens=256)
         stripped = reply.strip()
         return {
             "chars": len(stripped),
             "empty": len(stripped) == 0,
             "dock_leak": has_dock_leak(stripped),
+            "finish_reason": finish_reason,
+            "completion_tokens": comp_toks,
             "preview": stripped[:160],
+            "reply": stripped,
         }
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=threads) as pool:
-        mmlu_res = list(pool.map(_run_mmlu, mmlu_rows))
-        gsm_res = list(pool.map(_run_gsm, gsm_rows))
-        chat_res = list(pool.map(_run_chat, chat_prompts))
+        mmlu_res = list(pool.map(_run_mmlu, mmlu_rows)) if mmlu_rows else []
+        gsm_res = list(pool.map(_run_gsm_with_template(GSM8K_STD_PROMPT_TEMPLATE), gsm_rows)) if gsm_rows else []
+        gsm_unseen_res = (
+            list(pool.map(_run_gsm_with_template(GSM8K_UNSEEN_PROMPT_TEMPLATE), gsm_unseen_rows))
+            if gsm_unseen_rows
+            else []
+        )
+        chat_res = list(pool.map(_run_chat, chat_prompts)) if chat_prompts else []
 
     mmlu_correct = sum(1 for r in mmlu_res if r["correct"])
-    gsm_correct = sum(1 for r in gsm_res if r["correct"])
+    mmlu_trunc = sum(1 for r in mmlu_res if r.get("finish_reason") == "length")
     chat_leaks = sum(1 for r in chat_res if r["dock_leak"])
     chat_empty = sum(1 for r in chat_res if r["empty"])
     chat_mean_chars = (sum(r["chars"] for r in chat_res) / len(chat_res)) if chat_res else 0.0
 
-    return {
+    report: dict[str, Any] = {
         "model": model,
         "seed": seed,
+        "gsm8k_max_tokens": gsm8k_max_tokens,
         "elapsed_seconds": round(time.monotonic() - t0, 2),
         "mmlu": {
             "total": len(mmlu_res),
             "correct": mmlu_correct,
             "accuracy": round(mmlu_correct / len(mmlu_res), 4) if mmlu_res else None,
-            "items": [{"index": r["index"], "correct": r["correct"]} for r in mmlu_res],
+            "truncated_count": mmlu_trunc,
+            "items": mmlu_res,
         },
-        "gsm8k": {
-            "total": len(gsm_res),
-            "correct": gsm_correct,
-            "accuracy": round(gsm_correct / len(gsm_res), 4) if gsm_res else None,
-            "items": [{"index": r["index"], "correct": r["correct"]} for r in gsm_res],
-        },
+        "gsm8k": _summarize_gsm(gsm_res),
         "plain_chat": {
             "total": len(chat_res),
             "dock_leaks": chat_leaks,
             "empty_responses": chat_empty,
             "mean_chars": round(chat_mean_chars, 1),
             "leak_samples": [r["preview"] for r in chat_res if r["dock_leak"]][:5],
+            "items": chat_res,
         },
     }
+    if gsm_unseen_rows:
+        report["gsm8k_unseen"] = _summarize_gsm(gsm_unseen_res)
+    return report
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -269,6 +365,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--api_key_env", default="VLLM_API_KEY", help="Env var holding Bearer API key.")
     parser.add_argument("--mmlu_n", type=int, default=500)
     parser.add_argument("--gsm8k_n", type=int, default=200)
+    parser.add_argument("--gsm8k_unseen_n", type=int, default=0)
+    parser.add_argument("--gsm8k_max_tokens", type=int, default=512)
     parser.add_argument("--chat_n", type=int, default=100)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--threads", type=int, default=32)
@@ -288,6 +386,8 @@ def main(argv: list[str] | None = None) -> int:
         model=args.model,
         mmlu_n=args.mmlu_n,
         gsm8k_n=args.gsm8k_n,
+        gsm8k_unseen_n=args.gsm8k_unseen_n,
+        gsm8k_max_tokens=args.gsm8k_max_tokens,
         chat_n=args.chat_n,
         seed=args.seed,
         threads=args.threads,
@@ -295,7 +395,15 @@ def main(argv: list[str] | None = None) -> int:
     out = Path(args.report_json)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    print(json.dumps(report, indent=2))
+    compact = {
+        k: (
+            {sk: sv for sk, sv in v.items() if sk != "items"}
+            if isinstance(v, dict) and "items" in v
+            else v
+        )
+        for k, v in report.items()
+    }
+    print(json.dumps(compact, indent=2))
     return 0
 
 
