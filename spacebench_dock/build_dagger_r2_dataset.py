@@ -2080,7 +2080,7 @@ def build_dagger_r2_dataset(
     sb_contam = audit_contamination(
         train_flights=sb_train_flights,
         val_flights=sb_val_flights,
-        train_rows=sb_train_rows,
+        train_rows=[{**r, "source": "spacebench"} for r in sb_train_rows],
         val_rows=val_clean,
         check_eval_displays=True,
         encoding_name="ladder16",
