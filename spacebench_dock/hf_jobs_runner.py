@@ -833,14 +833,13 @@ def client_script(
                 publish_cmd,
                 'if [ "$arm_rc" -ne 0 ]; then failed=1; fi',
             ]
-        if kill_gate_first_model and m_idx == 0 and first_report is not None and first_traj is not None:
+        if kill_gate_first_model and m_idx == 0 and first_report is not None:
             gate_code = (
                 "import json, pathlib, sys; "
                 f"r = json.loads(pathlib.Path({first_report!r}).read_text()); "
                 "ov = r['model_summary']['overall']; "
                 "valid_rate = ov['total_turns'] / max(1, ov['total_completions']); "
-                f"traj_p = pathlib.Path({first_traj!r}); "
-                "holds_ge1 = sum(1 for ln in traj_p.read_text().splitlines() if ln.strip() and (json.loads(ln).get('holds_completed') or 0) >= 1) if traj_p.is_file() else 0; "
+                "holds_ge1 = sum(1 for rec in r.get('records', []) if (rec.get('holds_completed') or 0) >= 1); "
                 f"min_strict = {int(kill_gate_min_strict)!r}; "
                 f"min_holds = {kill_gate_min_holds!r}; "
                 "perf_ok = ov['strict_count'] >= min_strict or (min_holds is not None and holds_ge1 >= min_holds); "
