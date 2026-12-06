@@ -75,6 +75,7 @@ from spacebench_dock.build_sft_v2_dataset import (  # noqa: E402
 from spacebench_dock.eval_general_cap import (  # noqa: E402
     has_dock_leak,
     parse_gsm8k_answer,
+    parse_mmlu_answer,
 )
 from spacebench_dock.prepare_sft_dataset import (  # noqa: E402
     DEFAULT_SPLIT_SEED,
@@ -111,10 +112,11 @@ DEFAULT_VAL_TARGET = 400
 DEFAULT_TAIL_LEN = 12
 DEFAULT_CPU_NOISE_TAIL_LEN = 10
 
-DEFAULT_TARGET_REPLAY_SHARE = 0.35
+DEFAULT_TARGET_REPLAY_SHARE = 0.355
 DEFAULT_MIN_REPLAY_SHARE = 0.30
 DEFAULT_MAX_REPLAY_SHARE = 0.40
-DEFAULT_GSM8K_TOKEN_FRACTION = 0.65
+DEFAULT_GSM8K_TOKEN_FRACTION = 0.74
+DEFAULT_MMLU_TOKEN_FRACTION = 0.05
 DEFAULT_MAX_LARGE_BURN_MIDBAND_SHARE = 0.15
 DEFAULT_LARGE_BURN_THRESHOLD_NS = 1500.0
 DEFAULT_MIDBAND_RANGE_MIN_M = 35.0
@@ -1271,30 +1273,50 @@ def _load_gsm8k_train_gold_map() -> dict[str, str]:
     return out
 
 
+def _extract_bare_question(user_text: str, *, strip_choices: bool = False) -> str:
+    """Strip common prompt wrappers so contamination checks compare canonical bare problem text."""
+    s = user_text.strip()
+    if "Problem:" in s:
+        s = s.split("Problem:", 1)[1].strip()
+    elif "Question:" in s:
+        s = s.split("Question:", 1)[1].strip()
+    elif s.startswith("Here is a math problem:\n"):
+        s = s.split("\n", 1)[1].strip()
+    elif "\n\n" in s:
+        s = s.split("\n\n", 1)[1].strip()
+    if strip_choices and "\nA." in s:
+        s = s.split("\nA.", 1)[0].strip()
+    return s
+
+
 def load_and_audit_self_distilled_replay(
     *,
     self_distill_dir: Path,
     gsm8k_files: Sequence[Path] | None = None,
     chat_files: Sequence[Path] | None = None,
+    mmlu_files: Sequence[Path] | None = None,
     holdouts: dict[str, set[str]],
     gsm_train_gold: dict[str, str],
     tok_path: str,
     cfg_path: str,
     max_seq_len: int,
     workers: int,
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, Any]]:
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], dict[str, Any]]:
     """Load, verify 100% correctness, check 0 holdout overlap, and tokenize Base self-distilled replay."""
     g_paths: list[Path] = list(gsm8k_files or [])
     c_paths: list[Path] = list(chat_files or [])
+    m_paths: list[Path] = list(mmlu_files or [])
     ambiguous_paths: list[Path] = []
 
-    if not g_paths and not c_paths:
+    if not g_paths and not c_paths and not m_paths:
         if not self_distill_dir.exists():
             raise FileNotFoundError(f"self_distill_dir not found: {self_distill_dir}")
         for fp in sorted(self_distill_dir.rglob("*.jsonl")):
             name = fp.name.lower()
             if "gsm" in name or "math" in name:
                 g_paths.append(fp)
+            elif "mmlu" in name:
+                m_paths.append(fp)
             elif "chat" in name or "ultra" in name or "general" in name:
                 c_paths.append(fp)
             else:
@@ -1302,6 +1324,7 @@ def load_and_audit_self_distilled_replay(
 
     raw_gsm: list[dict[str, Any]] = []
     raw_chat: list[dict[str, Any]] = []
+    raw_mmlu: list[dict[str, Any]] = []
 
     def _read_jsonl(fp: Path) -> list[dict[str, Any]]:
         out = []
@@ -1315,11 +1338,15 @@ def load_and_audit_self_distilled_replay(
         raw_gsm.extend(_read_jsonl(fp))
     for fp in c_paths:
         raw_chat.extend(_read_jsonl(fp))
+    for fp in m_paths:
+        raw_mmlu.extend(_read_jsonl(fp))
     for fp in ambiguous_paths:
         for r in _read_jsonl(fp):
             tag = str(r.get("source") or r.get("task") or r.get("benchmark") or "").lower()
             if "gsm" in tag or "math" in tag:
                 raw_gsm.append(r)
+            elif "mmlu" in tag:
+                raw_mmlu.append(r)
             elif "chat" in tag or "ultra" in tag or "general" in tag:
                 raw_chat.append(r)
 
@@ -1356,16 +1383,7 @@ def load_and_audit_self_distilled_replay(
             audit_counts["gsm_drop_short_or_leak"] += 1
             continue
 
-        # Canonical problem text for contamination & gold verification.
-        q_raw = str(r.get("question") or "").strip()
-        if not q_raw:
-            # Extract after "Problem:" or last blank line if prompt wrapped.
-            if "Problem:" in u_txt:
-                q_raw = u_txt.split("Problem:", 1)[1].strip()
-            elif "\n\n" in u_txt:
-                q_raw = u_txt.split("\n\n", 1)[1].strip()
-            else:
-                q_raw = u_txt
+        q_raw = str(r.get("question") or "").strip() or _extract_bare_question(u_txt)
         q_norm = _normalize_text(q_raw)
         u_norm = _normalize_text(u_txt)
 
@@ -1456,9 +1474,57 @@ def load_and_audit_self_distilled_replay(
             )
         )
 
-    # Fail loud if any contamination existed in the self-distilled files (even though skipped, surface clearly).
+    mmlu_clean: list[dict[str, Any]] = []
+    seen_mmlu: set[str] = set()
+    for idx, r in enumerate(raw_mmlu):
+        audit_counts["mmlu_raw"] += 1
+        if r.get("truncated") is True or str(r.get("finish_reason") or "").lower() == "length":
+            audit_counts["mmlu_drop_truncated"] += 1
+            continue
+        pair = _extract_user_assistant(r)
+        if pair is None:
+            audit_counts["mmlu_drop_schema"] += 1
+            continue
+        u_txt, a_txt = pair
+        if "<|im_start|>" in u_txt or "<|im_end|>" in u_txt or "<|im_start|>" in a_txt or "<|im_end|>" in a_txt:
+            audit_counts["mmlu_drop_special_tok"] += 1
+            continue
+        if len(u_txt) < 10 or len(a_txt) < 1 or has_dock_leak(a_txt):
+            audit_counts["mmlu_drop_short_or_leak"] += 1
+            continue
+        q_raw = str(r.get("question") or "").strip() or _extract_bare_question(u_txt, strip_choices=True)
+        q_norm = _normalize_text(q_raw)
+        u_norm = _normalize_text(u_txt)
+        if q_norm in mmlu_test_norm or u_norm in mmlu_test_norm:
+            audit_counts["mmlu_contam_mmlu_test"] += 1
+            continue
+        if q_norm in gsm_test_norm or u_norm in gsm_test_norm:
+            audit_counts["mmlu_contam_gsm_test"] += 1
+            continue
+        if u_norm in uc_test_norm:
+            audit_counts["mmlu_contam_uc_test"] += 1
+            continue
+        if q_norm in seen_mmlu:
+            audit_counts["mmlu_drop_dup"] += 1
+            continue
+        gold = r.get("gold")
+        if gold is not None:
+            pred_letter = parse_mmlu_answer(a_txt)
+            if pred_letter != str(gold).strip().upper():
+                audit_counts["mmlu_drop_wrong_answer"] += 1
+                continue
+        seen_mmlu.add(q_norm)
+        mmlu_clean.append(
+            _uniform_r2_row(
+                messages=[{"role": "user", "content": u_txt}, {"role": "assistant", "content": a_txt}],
+                source="replay_mmlu_self_distill",
+                priority_tag=f"mmlu_sd_{r.get('prompt_variant', 'v')}_{idx}",
+            )
+        )
+
     gsm_tok = tokenize_last_assistant_parallel(gsm_clean, tok_path=tok_path, cfg_path=cfg_path, workers=workers)
     chat_tok = tokenize_last_assistant_parallel(chat_clean, tok_path=tok_path, cfg_path=cfg_path, workers=workers)
+    mmlu_tok = tokenize_last_assistant_parallel(mmlu_clean, tok_path=tok_path, cfg_path=cfg_path, workers=workers)
 
     gsm_kept: list[dict[str, Any]] = []
     for r, (sl, inc, exc, sp) in zip(gsm_clean, gsm_tok, strict=True):
@@ -1474,12 +1540,21 @@ def load_and_audit_self_distilled_replay(
         else:
             audit_counts["chat_drop_max_seq"] += 1
 
-    return gsm_kept, chat_kept, {
+    mmlu_kept: list[dict[str, Any]] = []
+    for r, (sl, inc, exc, sp) in zip(mmlu_clean, mmlu_tok, strict=True):
+        if sl <= max_seq_len and sp == 1 and inc > 0 and exc > 0:
+            mmlu_kept.append({**r, "_tok_seq": sl, "_tok_incl": inc, "_tok_excl": exc})
+        else:
+            audit_counts["mmlu_drop_max_seq"] += 1
+
+    return gsm_kept, chat_kept, mmlu_kept, {
         "gsm_files": [str(p) for p in g_paths],
         "chat_files": [str(p) for p in c_paths],
+        "mmlu_files": [str(p) for p in m_paths],
         "counts": dict(sorted(audit_counts.items())),
         "gsm_kept": len(gsm_kept),
         "chat_kept": len(chat_kept),
+        "mmlu_kept": len(mmlu_kept),
         "gsm_exact_eval_prompt_raw_count": sum(1 for r in gsm_kept if r.get("_exact_eval_prompt")),
     }
 
@@ -1488,41 +1563,60 @@ def calibrate_self_distilled_replay(
     *,
     gsm_pool: list[dict[str, Any]],
     chat_pool: list[dict[str, Any]],
+    mmlu_pool: list[dict[str, Any]] | None = None,
     spacebench_incl_total: int,
     spacebench_excl_total: int,
     target_replay_share: float,
     min_replay_share: float,
     max_replay_share: float,
     gsm_token_fraction: float,
+    mmlu_token_fraction: float = DEFAULT_MMLU_TOKEN_FRACTION,
     max_exact_eval_prompt_frac: float,
     min_gsm_median_tokens: float,
     min_gsm_mean_tokens: float,
     split_seed: int,
 ) -> tuple[list[dict[str, Any]], list[tuple[int, int, int, int]], dict[str, Any]]:
-    """Select Base self-distilled GSM8K + Chat replay hitting 30-40% loss share & <=15% eval-prompt cap."""
+    """Select Base self-distilled GSM8K + Chat (+ optional MMLU-aux) hitting 30-40% loss share & <=15% eval prompt."""
     target_replay_incl = int(round(spacebench_incl_total * target_replay_share / (1.0 - target_replay_share)))
+    eff_mmlu_frac = mmlu_token_fraction if mmlu_pool else 0.0
+    target_mmlu_incl = int(round(target_replay_incl * eff_mmlu_frac))
     target_gsm_incl = int(round(target_replay_incl * gsm_token_fraction))
-    target_chat_incl = target_replay_incl - target_gsm_incl
+    target_chat_incl = max(0, target_replay_incl - target_gsm_incl - target_mmlu_incl)
 
     rng_g = random.Random(f"{split_seed}:r2_cal_gsm")
     rng_c = random.Random(f"{split_seed}:r2_cal_chat")
+    rng_m = random.Random(f"{split_seed}:r2_cal_mmlu")
 
+    # 1. Select Base self-distilled MMLU-aux rows (if available).
+    sel_mmlu: list[dict[str, Any]] = []
+    mmlu_incl = mmlu_excl = 0
+    if mmlu_pool and target_mmlu_incl > 0:
+        mmlu_order = list(mmlu_pool)
+        rng_m.shuffle(mmlu_order)
+        for r in mmlu_order:
+            if mmlu_incl >= target_mmlu_incl:
+                break
+            sel_mmlu.append(r)
+            mmlu_incl += int(r["_tok_incl"])
+            mmlu_excl += int(r["_tok_excl"])
+
+    # 2. Pick varied-prompt GSM8K rows first, capping exact eval-prompt rows at <= max_exact_eval_prompt_frac.
     varied_gsm = [r for r in gsm_pool if not r.get("_exact_eval_prompt")]
     exact_gsm = [r for r in gsm_pool if r.get("_exact_eval_prompt")]
     rng_g.shuffle(varied_gsm)
     rng_g.shuffle(exact_gsm)
 
-    # Pick varied-prompt GSM8K rows first, allowing at most max_exact_eval_prompt_frac exact eval-prompt rows.
     sel_gsm: list[dict[str, Any]] = []
     gsm_incl = gsm_excl = 0
+    # Reserve up to ~12% of GSM8K budget for exact-eval prompt rows so prompt diversity includes all 7 variants.
+    varied_goal = int(round(target_gsm_incl * (1.0 - min(0.12, max_exact_eval_prompt_frac)))) if exact_gsm else target_gsm_incl
     for r in varied_gsm:
-        if gsm_incl >= target_gsm_incl:
+        if gsm_incl >= varied_goal:
             break
         sel_gsm.append(r)
         gsm_incl += int(r["_tok_incl"])
         gsm_excl += int(r["_tok_excl"])
 
-    # Compute max exact-eval rows permitted so n_exact / (n_varied + n_exact) <= max_exact_eval_prompt_frac.
     n_varied = len(sel_gsm)
     if max_exact_eval_prompt_frac >= 1.0:
         max_exact_allowed = len(exact_gsm)
@@ -1539,12 +1633,21 @@ def calibrate_self_distilled_replay(
         gsm_excl += int(r["_tok_excl"])
         exact_added += 1
 
-    # Select Base self-distilled Chat rows (also topping up if GSM8K pool came up slightly short).
+    # Top up GSM8K with remaining varied rows if still under target_gsm_incl.
+    if gsm_incl < target_gsm_incl:
+        for r in varied_gsm[n_varied:]:
+            if gsm_incl >= target_gsm_incl:
+                break
+            sel_gsm.append(r)
+            gsm_incl += int(r["_tok_incl"])
+            gsm_excl += int(r["_tok_excl"])
+
+    # 3. Select Base self-distilled Chat rows to hit exact target_replay_incl.
     chat_order = list(chat_pool)
     rng_c.shuffle(chat_order)
     sel_chat: list[dict[str, Any]] = []
     chat_incl = chat_excl = 0
-    chat_goal = max(target_chat_incl, target_replay_incl - gsm_incl)
+    chat_goal = max(target_chat_incl, target_replay_incl - gsm_incl - mmlu_incl)
     for r in chat_order:
         if chat_incl >= chat_goal:
             break
@@ -1573,8 +1676,8 @@ def calibrate_self_distilled_replay(
         )
 
     # Hard Gate 2: 60-70% SpaceBench / 30-40% Replay on BOTH include_marker=True and content+eos.
-    total_rp_incl = gsm_incl + chat_incl
-    total_rp_excl = gsm_excl + chat_excl
+    total_rp_incl = gsm_incl + chat_incl + mmlu_incl
+    total_rp_excl = gsm_excl + chat_excl + mmlu_excl
     share_incl = total_rp_incl / max(1, spacebench_incl_total + total_rp_incl)
     share_excl = total_rp_excl / max(1, spacebench_excl_total + total_rp_excl)
     if not (min_replay_share <= share_incl <= max_replay_share):
@@ -1590,10 +1693,11 @@ def calibrate_self_distilled_replay(
 
     out_rows: list[dict[str, Any]] = []
     out_stats: list[tuple[int, int, int, int]] = []
-    for r in sel_gsm + sel_chat:
+    for r in sel_gsm + sel_chat + sel_mmlu:
         out_stats.append((int(r["_tok_seq"]), int(r["_tok_incl"]), int(r["_tok_excl"]), 1))
         out_rows.append({k: v for k, v in r.items() if not k.startswith("_")})
 
+    denom = max(1, spacebench_incl_total + total_rp_incl)
     return out_rows, out_stats, {
         "target_replay_share": target_replay_share,
         "target_replay_incl_tokens": target_replay_incl,
@@ -1604,12 +1708,17 @@ def calibrate_self_distilled_replay(
         "gsm8k_tok_incl_mean": round(gsm_mean, 2),
         "gsm8k_incl_tokens": gsm_incl,
         "gsm8k_excl_tokens": gsm_excl,
-        "gsm8k_share_of_total_incl": round(gsm_incl / max(1, spacebench_incl_total + total_rp_incl), 5),
+        "gsm8k_share_of_total_incl": round(gsm_incl / denom, 5),
         "chat_rows": len(sel_chat),
         "chat_tok_incl_mean": round(chat_incl / len(sel_chat), 2),
         "chat_incl_tokens": chat_incl,
         "chat_excl_tokens": chat_excl,
-        "chat_share_of_total_incl": round(chat_incl / max(1, spacebench_incl_total + total_rp_incl), 5),
+        "chat_share_of_total_incl": round(chat_incl / denom, 5),
+        "mmlu_rows": len(sel_mmlu),
+        "mmlu_tok_incl_mean": round(mmlu_incl / len(sel_mmlu), 2) if sel_mmlu else 0.0,
+        "mmlu_incl_tokens": mmlu_incl,
+        "mmlu_excl_tokens": mmlu_excl,
+        "mmlu_share_of_total_incl": round(mmlu_incl / denom, 5),
         "total_replay_rows": len(out_rows),
         "replay_share_incl_marker": round(share_incl, 5),
         "replay_share_content_eos": round(share_excl, 5),
@@ -1897,10 +2006,10 @@ def build_dagger_r2_dataset(
         flush=True,
     )
 
-    # 7. Hard Gates 2, 3, 4: Load, contamination-audit, and calibrate Base self-distilled GSM8K + Chat replay.
+    # 7. Hard Gates 2, 3, 4: Load, contamination-audit, and calibrate Base self-distilled GSM8K + Chat + MMLU replay.
     holdouts = _load_eval_holdout_texts()
     gsm_train_gold = _load_gsm8k_train_gold_map()
-    gsm_pool, chat_pool, sd_load_audit = load_and_audit_self_distilled_replay(
+    gsm_pool, chat_pool, mmlu_pool, sd_load_audit = load_and_audit_self_distilled_replay(
         self_distill_dir=self_distill_dir,
         gsm8k_files=gsm8k_self_distill,
         chat_files=chat_self_distill,
@@ -1915,6 +2024,7 @@ def build_dagger_r2_dataset(
     replay_rows, replay_stats_tok, replay_cal = calibrate_self_distilled_replay(
         gsm_pool=gsm_pool,
         chat_pool=chat_pool,
+        mmlu_pool=mmlu_pool,
         spacebench_incl_total=sb_incl_total,
         spacebench_excl_total=sb_excl_total,
         target_replay_share=target_replay_share,
@@ -1929,7 +2039,7 @@ def build_dagger_r2_dataset(
     print(
         f"[dagger-r2] calibrated self-distilled replay: GSM8K={replay_cal['gsm8k_rows']} "
         f"(med={replay_cal['gsm8k_tok_incl_median']} tok, exact_eval_p={replay_cal['gsm8k_exact_eval_prompt_fraction']*100:.1f}%) "
-        f"+ Chat={replay_cal['chat_rows']} | "
+        f"+ Chat={replay_cal['chat_rows']} + MMLU={replay_cal['mmlu_rows']} | "
         f"SB={replay_cal['spacebench_share_incl_marker']*100:.2f}% / Replay={replay_cal['replay_share_incl_marker']*100:.2f}% (incl_marker), "
         f"SB={replay_cal['spacebench_share_content_eos']*100:.2f}% / Replay={replay_cal['replay_share_content_eos']*100:.2f}% (content+eos)",
         flush=True,
@@ -1984,9 +2094,8 @@ def build_dagger_r2_dataset(
         u_txt = str(r["messages"][0]["content"])
         a_txt = str(r["messages"][-1]["content"])
         u_norm = _normalize_text(u_txt)
-        q_part = u_txt.split("Problem:", 1)[1].strip() if "Problem:" in u_txt else (
-            u_txt.split("\n\n", 1)[1].strip() if "\n\n" in u_txt else u_txt
-        )
+        is_mmlu_src = str(r.get("source", "")).startswith("replay_mmlu")
+        q_part = _extract_bare_question(u_txt, strip_choices=is_mmlu_src)
         q_norm = _normalize_text(q_part)
         if u_norm in holdouts["gsm8k_test"] or q_norm in holdouts["gsm8k_test"]:
             replay_contam["gsm8k_test"] += 1
