@@ -118,6 +118,9 @@ class Arm:
     max_turns: int
     max_tokens: int
     seed: int | None = None
+    seed_start: int | None = None
+    max_workers: int | None = None
+    skip_baselines: bool = False
 
 
 def job_argv(spec: JobSpec) -> list[str]:
@@ -709,6 +712,9 @@ def suite_arms(args: argparse.Namespace) -> list[Arm]:
             args.max_turns,
             args.max_tokens,
             seed=args.seed,
+            seed_start=getattr(args, "seed_start", None),
+            max_workers=getattr(args, "max_workers", None),
+            skip_baselines=bool(getattr(args, "skip_baselines", False)),
         )
     ]
 
@@ -728,7 +734,13 @@ def _evaluate_line(arm: Arm, model: str, trajectories: str, report: str) -> str:
     ]
     if arm.seed is not None:
         flags.append(("--seed", str(arm.seed)))
+    if arm.seed_start is not None:
+        flags.append(("--seed_start", str(arm.seed_start)))
+    if arm.max_workers is not None:
+        flags.append(("--max_workers", str(arm.max_workers)))
     words = " ".join(f"{flag} {shlex.quote(value)}" for flag, value in flags)
+    if arm.skip_baselines:
+        words += " --skip_baselines"
     return f'python -m spacebench_dock.evaluate_docking --base_url "$BASE_URL" {words}'
 
 
@@ -781,6 +793,7 @@ def client_script(
     kill_gate_min_strict: int = 1,
     kill_gate_min_holds: int | None = None,
     general_cap_models: list[str] | None = None,
+    gencap_gsm8k_n: int = 200,
 ) -> str:
     """Return the client job's bash script: stage the code, wait for the server, then run and publish each arm."""
     run_dir = f"{RUN_ROOT}/{run_id}"
@@ -839,7 +852,7 @@ def client_script(
                 f"r = json.loads(pathlib.Path({first_report!r}).read_text()); "
                 "ov = r['model_summary']['overall']; "
                 "valid_rate = ov['total_turns'] / max(1, ov['total_completions']); "
-                "holds_ge1 = sum(1 for rec in r.get('records', []) if (rec.get('holds_completed') or 0) >= 1); "
+                "holds_ge1 = sum(1 for rec in r.get('model_summary', {}).get('records', []) if (rec.get('holds_completed') or 0) >= 1); "
                 f"min_strict = {int(kill_gate_min_strict)!r}; "
                 f"min_holds = {kill_gate_min_holds!r}; "
                 "perf_ok = ov['strict_count'] >= min_strict or (min_holds is not None and holds_ge1 >= min_holds); "
@@ -852,7 +865,7 @@ def client_script(
         g_out = f"{run_dir}/gencap_{_safe_slug(g_model)}.json"
         lines += [
             f'g_rc=0; python -m spacebench_dock.eval_general_cap --base_url "$BASE_URL" '
-            f"--model {shlex.quote(g_model)} --report_json {shlex.quote(g_out)} || g_rc=$?",
+            f"--model {shlex.quote(g_model)} --gsm8k_n {int(gencap_gsm8k_n)} --report_json {shlex.quote(g_out)} || g_rc=$?",
             publish_cmd,
             'if [ "$g_rc" -ne 0 ]; then failed=1; fi',
         ]
@@ -943,6 +956,7 @@ def client_spec(
         kill_gate_min_strict=int(getattr(args, "kill_gate_min_strict", 1)),
         kill_gate_min_holds=getattr(args, "kill_gate_min_holds", None),
         general_cap_models=getattr(args, "general_cap_models", None),
+        gencap_gsm8k_n=int(getattr(args, "gencap_gsm8k_n", 200)),
     )
     client_env = {"SERVER_JOB_ID": server_job_id}
     if transport == "expose":
@@ -1334,7 +1348,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     evaluate.add_argument("--encoding", choices=("ticks", "ladder16"), default=None, help="stage-b and custom.")
     evaluate.add_argument("--system_instruction", default=None, help="stage-b and custom: none, concise or text.")
     evaluate.add_argument("--split_preset", choices=("dev", "test", "custom", "judge"), default="dev")
+    evaluate.add_argument("--seed_start", type=int, default=None, help="custom only: first seed.")
     evaluate.add_argument("--seed_count", type=int, default=10, help="custom only.")
+    evaluate.add_argument("--max_workers", type=int, default=None, help="custom only: concurrent episodes.")
+    evaluate.add_argument("--skip_baselines", action="store_true", help="custom only: skip CPU baselines.")
     evaluate.add_argument("--max_turns", type=int, default=600, help="custom only.")
     evaluate.add_argument("--max_tokens", type=int, default=128, help="custom only.")
     evaluate.add_argument("--seed", type=int, default=None, help="custom only: sampling seed.")
@@ -1371,6 +1388,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         nargs="+",
         default=None,
         help="Run eval_general_cap (MMLU/GSM8K/chat) for each listed model/adapter.",
+    )
+    evaluate.add_argument(
+        "--gencap_gsm8k_n",
+        type=int,
+        default=200,
+        help="Number of GSM8K items for eval_general_cap (default: 200).",
     )
     evaluate.add_argument("--server_flavor", default="h200")
     evaluate.add_argument("--server_timeout", default="2h")
