@@ -1,0 +1,59 @@
+[
+  {
+    "episodes": 180,
+    "path": "/tmp/runs/test-180-dagger-r2-100-draw3-and-base/dagger_r2_100_custom.jsonl",
+    "probe": {
+      "accepted": {
+        "first_line": 0,
+        "last_line": 0,
+        "whole": 0
+      },
+      "episodes": 0,
+      "parse_error_turns": 0,
+      "replay_error_count": 0,
+      "replay_errors": []
+    },
+    "rejected_completions": [],
+    "rejections": [],
+    "statuses": {
+      "ok": 42002
+    },
+    "summary": {
+      "docked_count": 87,
+      "flights": 180,
+      "generation_errors": 0,
+      "invalid_episodes": 0,
+      "mean_impulse_n_s": 250445.14444444445,
+      "mean_turns": 233.34444444444443,
+      "outcomes": {
+        "contact_out_of_limits": 40,
+        "corridor_breach": 10,
+        "docked": 87,
+        "fuel_exhausted": 41,
+        "in_flight": 2
+      },
+      "strict_ci95": [
+        0.3888888888888889,
+        0.5388888888888889
+      ],
+      "strict_count": 83,
+      "strict_mean_impulse_n_s": 112216.04819277108,
+      "strict_mean_turns": 209.80722891566265,
+      "strict_rate": 0.46111111111111114,
+      "termination_reasons": {
+        "sim_contact_out_of_limits": 40,
+        "sim_corridor_breach": 10,
+        "sim_docked": 87,
+        "sim_fuel_exhausted": 41,
+        "truncated_max_turns": 2
+      },
+      "total_completions": 42002,
+      "total_empty_turns": 0,
+      "total_impulse_n_s": 45080126.0,
+      "total_invalid_actions": 0,
+      "total_length_cutoff_turns": 0,
+      "total_turns": 42002
+    },
+    "transcripts": []
+  }
+]
