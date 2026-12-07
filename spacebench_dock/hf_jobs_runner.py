@@ -799,6 +799,10 @@ def client_script(
     repo_type: str,
     transport: str = "expose",
     eval_models: list[str] | None = None,
+    eval_repeats: int = 1,
+    conditional_base_max_elapsed_sec: int = 0,
+    conditional_base_timeout_sec: int = 1320,
+    eval_meta: dict[str, Any] | None = None,
     kill_gate_first_model: bool = False,
     kill_gate_min_strict: int = 1,
     kill_gate_min_holds: int | None = None,
@@ -870,25 +874,37 @@ def client_script(
         ]
     if gencap_before_docking and gencap_block:
         lines += gencap_block
+    if eval_meta is not None:
+        meta_code = (
+            "import json, os, pathlib; "
+            f"meta = {eval_meta!r}; "
+            "meta['server_job_id'] = os.environ.get('SERVER_JOB_ID', ''); "
+            "meta['server_launch_epoch'] = int(os.environ.get('SERVER_LAUNCH_EPOCH', '0') or 0); "
+            f"pathlib.Path({f'{run_dir}/eval_meta.json'!r}).write_text(json.dumps(meta, indent=2, sort_keys=True) + '\\n', encoding='utf-8')"
+        )
+        lines += [_py(meta_code), publish_cmd]
     models_to_eval = list(eval_models) if eval_models else [model]
-    multi = len(models_to_eval) > 1
+    repeats = max(1, int(eval_repeats))
+    multi = len(models_to_eval) > 1 or repeats > 1
     for m_idx, target_model in enumerate(models_to_eval):
-        prefix = f"{_safe_slug(target_model)}_" if multi else ""
         first_report: str | None = None
         first_traj: str | None = None
-        for arm in arms:
-            base = f"{run_dir}/{prefix}{arm.name}"
-            if first_report is None:
-                first_report = f"{base}.report.json"
-                first_traj = f"{base}.jsonl"
-            lines += [
-                f"arm_rc=0; {_evaluate_line(arm, target_model, f'{base}.jsonl', f'{base}.report.json')} || arm_rc=$?",
-                f"if [ -f {base}.jsonl ]; then "
-                f"python -m spacebench_dock.analyze_trajectories {base}.jsonl "
-                f"--json_out {base}.analysis.json > {base}.analysis.txt && cat {base}.analysis.txt; fi",
-                publish_cmd,
-                'if [ "$arm_rc" -ne 0 ]; then failed=1; fi',
-            ]
+        for rep_idx in range(1, repeats + 1):
+            rep_tag = f"draw{rep_idx}_" if repeats > 1 else ""
+            prefix = f"{_safe_slug(target_model)}_{rep_tag}" if multi else ""
+            for arm in arms:
+                base = f"{run_dir}/{prefix}{arm.name}"
+                if first_report is None:
+                    first_report = f"{base}.report.json"
+                    first_traj = f"{base}.jsonl"
+                lines += [
+                    f"arm_rc=0; {_evaluate_line(arm, target_model, f'{base}.jsonl', f'{base}.report.json')} || arm_rc=$?",
+                    f"if [ -f {base}.jsonl ]; then "
+                    f"python -m spacebench_dock.analyze_trajectories {base}.jsonl "
+                    f"--json_out {base}.analysis.json > {base}.analysis.txt && cat {base}.analysis.txt; fi",
+                    publish_cmd,
+                    'if [ "$arm_rc" -ne 0 ]; then failed=1; fi',
+                ]
         if kill_gate_first_model and m_idx == 0 and first_report is not None:
             gate_code = (
                 "import json, pathlib, sys; "
@@ -904,6 +920,23 @@ def client_script(
                 "sys.exit(0 if ok else 2)"
             )
             lines.append(_py(gate_code))
+    if int(conditional_base_max_elapsed_sec) > 0 and arms:
+        base_arm = arms[0]
+        base_out = f"{run_dir}/base_{base_arm.name}"
+        base_eval_cmd = _evaluate_line(base_arm, model, f"{base_out}.jsonl", f"{base_out}.report.json")
+        lines += [
+            'now_epoch=$(date +%s); start_epoch=${SERVER_LAUNCH_EPOCH:-$now_epoch}; elapsed=$((now_epoch - start_epoch))',
+            f'echo "conditional_base_check: elapsed=${{elapsed}}s threshold={int(conditional_base_max_elapsed_sec)}s"',
+            f'if [ "$elapsed" -le {int(conditional_base_max_elapsed_sec)} ]; then '
+            f'echo "running conditional base eval ({model}) with timeout {int(conditional_base_timeout_sec)}s"; '
+            f'base_rc=0; timeout {int(conditional_base_timeout_sec)} {base_eval_cmd} || base_rc=$?; '
+            f'if [ -f {base_out}.jsonl ]; then '
+            f'python -m spacebench_dock.analyze_trajectories {base_out}.jsonl '
+            f'--json_out {base_out}.analysis.json > {base_out}.analysis.txt && cat {base_out}.analysis.txt; fi; '
+            f'{publish_cmd}; '
+            f'echo "conditional_base_done: rc=$base_rc"; '
+            f'else echo "skipping conditional base eval to stay strictly inside budget cap"; fi',
+        ]
     if not gencap_before_docking and gencap_block:
         lines += gencap_block
     lines.append('exit "$failed"')
@@ -978,9 +1011,34 @@ def client_spec(
     artifact_repo: str,
     *,
     base_url: str | None = None,
+    server_launch_epoch: int | None = None,
+    lora_revision_sha: str | None = None,
 ) -> JobSpec:
     """Return the client job that runs the arms against the server job."""
     transport = getattr(args, "transport", "expose")
+    lora_modules = _parse_lora_modules(getattr(args, "lora_modules", None))
+    eval_meta = {
+        "run_id": run_id,
+        "vllm_image": VLLM_IMAGE,
+        "client_image": HOPPER_IMAGE,
+        "model": args.model,
+        "dtype": "auto",
+        "max_model_len": SERVER_MAX_MODEL_LEN,
+        "enable_prefix_caching": True,
+        "generation_config": "vllm",
+        "lora_repo": getattr(args, "lora_repo", None),
+        "lora_revision_sha": lora_revision_sha or getattr(args, "lora_revision_sha", None),
+        "lora_modules": [{"alias": a, "relpath": r} for a, r in lora_modules],
+        "max_loras": max(1, len(lora_modules)) if lora_modules else 0,
+        "max_lora_rank": int(getattr(args, "max_lora_rank", 64)) if lora_modules else 0,
+        "eval_models": list(getattr(args, "eval_models", None) or [args.model]),
+        "eval_repeats": int(getattr(args, "eval_repeats", 1)),
+        "conditional_base_max_elapsed_sec": int(getattr(args, "conditional_base_max_elapsed_sec", 0)),
+        "server_flavor": args.server_flavor,
+        "server_timeout": args.server_timeout,
+        "client_flavor": args.client_flavor,
+        "arms": [asdict(a) for a in arms],
+    }
     script = client_script(
         arms,
         model=args.model,
@@ -989,6 +1047,10 @@ def client_spec(
         repo_type=args.repo_type,
         transport=transport,
         eval_models=getattr(args, "eval_models", None),
+        eval_repeats=int(getattr(args, "eval_repeats", 1)),
+        conditional_base_max_elapsed_sec=int(getattr(args, "conditional_base_max_elapsed_sec", 0)),
+        conditional_base_timeout_sec=int(getattr(args, "conditional_base_timeout_sec", 1320)),
+        eval_meta=eval_meta,
         kill_gate_first_model=bool(getattr(args, "kill_gate_first_model", False)),
         kill_gate_min_strict=int(getattr(args, "kill_gate_min_strict", 1)),
         kill_gate_min_holds=getattr(args, "kill_gate_min_holds", None),
@@ -1005,6 +1067,8 @@ def client_spec(
         gencap_before_docking=bool(getattr(args, "gencap_before_docking", False)),
     )
     client_env = {"SERVER_JOB_ID": server_job_id}
+    if server_launch_epoch is not None:
+        client_env["SERVER_LAUNCH_EPOCH"] = str(int(server_launch_epoch))
     if transport == "expose":
         client_env["VLLM_BASE_URL"] = base_url or expose_url(server_job_id)
     return JobSpec(
@@ -1084,6 +1148,7 @@ def run_eval(args: argparse.Namespace) -> int:
     need_eval_key = args.transport == "network-group"
     extra = {EVAL_KEY: secrets.token_urlsafe(32)} if need_eval_key else None
     env = _resolve_secret_env([HF_TOKEN, EVAL_KEY] if need_eval_key else [HF_TOKEN], extra)
+    server_launch_epoch = int(time.time())
     server_id = submit(server_spec(args, run_id, group), env)
     print(f"server job {server_id}", flush=True)
     try:
@@ -1091,7 +1156,17 @@ def run_eval(args: argparse.Namespace) -> int:
         if base_url:
             print(f"server url {base_url}", flush=True)
         client_id = submit(
-            client_spec(args, run_id, group, arms, server_id, args.artifact_repo, base_url=base_url),
+            client_spec(
+                args,
+                run_id,
+                group,
+                arms,
+                server_id,
+                args.artifact_repo,
+                base_url=base_url,
+                server_launch_epoch=server_launch_epoch,
+                lora_revision_sha=getattr(args, "lora_revision_sha", None),
+            ),
             env,
         )
         print(f"client job {client_id}", flush=True)
@@ -1441,6 +1516,20 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     evaluate.add_argument("--lora_modules", nargs="+", default=None, help="LoRA modules as alias=relpath entries.")
     evaluate.add_argument("--max_lora_rank", type=int, default=64, help="vLLM --max-lora-rank when serving LoRA.")
     evaluate.add_argument("--eval_models", nargs="+", default=None, help="Model/adapter names to evaluate (default: --model).")
+    evaluate.add_argument("--eval_repeats", type=int, default=1, help="Repeat each model docking evaluation N times on the same server.")
+    evaluate.add_argument("--lora_revision_sha", default=None, help="Pinned HF commit SHA for --lora_repo recorded in eval_meta.json.")
+    evaluate.add_argument(
+        "--conditional_base_max_elapsed_sec",
+        type=int,
+        default=0,
+        help="If >0, run --model baseline on the same server after --eval_models ONLY when elapsed <= this threshold.",
+    )
+    evaluate.add_argument(
+        "--conditional_base_timeout_sec",
+        type=int,
+        default=1320,
+        help="Hard per-arm timeout in seconds for conditional base evaluation (default: 1320s).",
+    )
     evaluate.add_argument(
         "--kill_gate_first_model",
         action="store_true",
