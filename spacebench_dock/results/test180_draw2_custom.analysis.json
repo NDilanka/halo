@@ -1,0 +1,168 @@
+[
+  {
+    "episodes": 180,
+    "path": "/tmp/runs/test-180-dagger-r2-100-final/dagger_r2_100_draw2_custom.jsonl",
+    "probe": {
+      "accepted": {
+        "first_line": 0,
+        "last_line": 0,
+        "whole": 0
+      },
+      "episodes": 1,
+      "parse_error_turns": 1,
+      "replay_error_count": 0,
+      "replay_errors": []
+    },
+    "rejected_completions": [
+      {
+        "count": 1,
+        "text": "fire 1:117 5:0 9:117 13:117 coast 0"
+      }
+    ],
+    "rejections": [
+      {
+        "count": 1,
+        "message": "parse_error: action parse error 8: a jet pulse has zero ticks"
+      }
+    ],
+    "statuses": {
+      "ok": 41723,
+      "parse_error": 1
+    },
+    "summary": {
+      "docked_count": 90,
+      "flights": 180,
+      "generation_errors": 0,
+      "invalid_episodes": 1,
+      "mean_impulse_n_s": 242578.57777777777,
+      "mean_turns": 231.79444444444445,
+      "outcomes": {
+        "contact_out_of_limits": 39,
+        "corridor_breach": 8,
+        "docked": 90,
+        "fuel_exhausted": 40,
+        "hull_collision": 1,
+        "in_flight": 2
+      },
+      "strict_ci95": [
+        0.4,
+        0.5444444444444444
+      ],
+      "strict_count": 85,
+      "strict_mean_impulse_n_s": 109047.43529411765,
+      "strict_mean_turns": 212.05882352941177,
+      "strict_rate": 0.4722222222222222,
+      "termination_reasons": {
+        "sim_contact_out_of_limits": 39,
+        "sim_corridor_breach": 8,
+        "sim_docked": 90,
+        "sim_fuel_exhausted": 40,
+        "sim_hull_collision": 1,
+        "truncated_max_turns": 2
+      },
+      "total_completions": 41724,
+      "total_empty_turns": 0,
+      "total_impulse_n_s": 43664144.0,
+      "total_invalid_actions": 1,
+      "total_length_cutoff_turns": 0,
+      "total_turns": 41723
+    },
+    "transcripts": [
+      {
+        "id": "t5_s3022",
+        "turns": [
+          {
+            "error": null,
+            "raw": "fire 1:29 5:16 9:22 10:22 13:22 14:22 coast 110",
+            "status": "ok",
+            "step_index": 217
+          },
+          {
+            "error": null,
+            "raw": "fire 1:29 2:7 7:7 9:29 11:7 13:16 14:7 coast 110",
+            "status": "ok",
+            "step_index": 218
+          },
+          {
+            "error": null,
+            "raw": "fire 1:29 9:22 13:22 coast 110",
+            "status": "ok",
+            "step_index": 219
+          },
+          {
+            "error": null,
+            "raw": "fire 1:29 9:16 13:16 coast 110",
+            "status": "ok",
+            "step_index": 220
+          },
+          {
+            "error": null,
+            "raw": "fire 1:29 3:16 7:22 9:29 13:29 coast 110",
+            "status": "ok",
+            "step_index": 221
+          },
+          {
+            "error": null,
+            "raw": "fire 1:29 9:16 13:16 coast 110",
+            "status": "ok",
+            "step_index": 222
+          },
+          {
+            "error": null,
+            "raw": "fire 1:29 9:16 13:22 coast 110",
+            "status": "ok",
+            "step_index": 223
+          },
+          {
+            "error": null,
+            "raw": "fire 1:29 9:16 13:16 coast 110",
+            "status": "ok",
+            "step_index": 224
+          },
+          {
+            "error": null,
+            "raw": "fire 1:29 9:16 13:16 coast 110",
+            "status": "ok",
+            "step_index": 225
+          },
+          {
+            "error": null,
+            "raw": "fire 1:29 9:16 11:16 13:16 15:16 coast 110",
+            "status": "ok",
+            "step_index": 226
+          },
+          {
+            "error": null,
+            "raw": "fire 1:29 9:16 11:7 13:16 15:22 coast 110",
+            "status": "ok",
+            "step_index": 227
+          },
+          {
+            "error": null,
+            "raw": "fire 1:29 3:7 6:7 9:16 10:7 13:16 15:7 coast 110",
+            "status": "ok",
+            "step_index": 228
+          },
+          {
+            "error": null,
+            "raw": "fire 1:29 9:16 11:12 13:16 15:22 coast 110",
+            "status": "ok",
+            "step_index": 229
+          },
+          {
+            "error": null,
+            "raw": "fire 1:117 3:7 5:88 6:7 9:117 10:7 13:117 15:7 coast 0",
+            "status": "ok",
+            "step_index": 230
+          },
+          {
+            "error": "action parse error 8: a jet pulse has zero ticks",
+            "raw": "fire 1:117 5:0 9:117 13:117 coast 0",
+            "status": "parse_error",
+            "step_index": 231
+          }
+        ]
+      }
+    ]
+  }
+]

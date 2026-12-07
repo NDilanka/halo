@@ -1,4 +1,4 @@
-# Halo SFT LoRA config for SpaceBench Dock Redesigned DAgger Round 2 (TASK-17).
+# Halo SFT LoRA config for SpaceBench Dock Redesigned DAgger Round 2.
 # Warm-starts from dagger_r1_100 (checkpoint-1566), train_on_last_assistant_only=true,
 # anti-chatter takeover-tail DAgger R2 + Base self-distilled CoT replay.
 model_name_or_path: Qwen/Qwen3-4B-Instruct-2507

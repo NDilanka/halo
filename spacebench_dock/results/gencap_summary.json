@@ -1,0 +1,160 @@
+{
+  "source_repo": "https://huggingface.co/datasets/ThecodebtwHGF/spacebench-evals",
+  "source_revision": "36c884ad5768b64c4c52a5bf6e0e60b5b18ad6f8",
+  "note": "Scalar summaries extracted verbatim from full item-level gencap JSONs preserved in ThecodebtwHGF/spacebench-evals.",
+  "dagger_r2_100": {
+    "source_hf_path": "ThecodebtwHGF/spacebench-evals@36c884ad:dagger-r2-dev60-gencap/gencap_dagger_r2_100.json",
+    "model": "dagger_r2_100",
+    "seed": 42,
+    "gsm8k_max_tokens": 512,
+    "elapsed_seconds": 83.21,
+    "mmlu": {
+      "total": 500,
+      "correct": 296,
+      "accuracy": 0.592,
+      "truncated_count": 73
+    },
+    "gsm8k": {
+      "total": 1319,
+      "correct": 1181,
+      "accuracy": 0.8954,
+      "truncated_count": 74,
+      "parsed_count": 1319,
+      "mean_chars": 795.4,
+      "mean_completion_tokens": 263.5
+    },
+    "plain_chat": {
+      "total": 100,
+      "dock_leaks": 0,
+      "empty_responses": 0,
+      "mean_chars": 1078.8
+    },
+    "gsm8k_unseen": {
+      "total": 200,
+      "correct": 181,
+      "accuracy": 0.905,
+      "truncated_count": 11,
+      "parsed_count": 200,
+      "mean_chars": 712.9,
+      "mean_completion_tokens": 236.6
+    }
+  },
+  "base_gsm8k_full_and_unseen": {
+    "source_hf_path": "ThecodebtwHGF/spacebench-evals@36c884ad:dagger-r2-rollouts-240/gencap_Qwen_Qwen3-4B-Instruct-2507.json",
+    "model": "Qwen/Qwen3-4B-Instruct-2507",
+    "seed": 42,
+    "gsm8k_max_tokens": 512,
+    "elapsed_seconds": 42.88,
+    "mmlu": {
+      "total": 0,
+      "correct": 0,
+      "accuracy": null,
+      "truncated_count": 0
+    },
+    "gsm8k": {
+      "total": 1319,
+      "correct": 1185,
+      "accuracy": 0.8984,
+      "truncated_count": 99,
+      "parsed_count": 1319,
+      "mean_chars": 823.1,
+      "mean_completion_tokens": 270.3
+    },
+    "plain_chat": {
+      "total": 0,
+      "dock_leaks": 0,
+      "empty_responses": 0,
+      "mean_chars": 0.0
+    },
+    "gsm8k_unseen": {
+      "total": 200,
+      "correct": 186,
+      "accuracy": 0.93,
+      "truncated_count": 12,
+      "parsed_count": 200,
+      "mean_chars": 702.2,
+      "mean_completion_tokens": 233.0
+    }
+  },
+  "base_mmlu_and_chat_r1_run": {
+    "source_hf_path": "ThecodebtwHGF/spacebench-evals@36c884ad:dagger-r1-eval/gencap_Qwen_Qwen3-4B-Instruct-2507.json",
+    "model": "Qwen/Qwen3-4B-Instruct-2507",
+    "seed": 42,
+    "elapsed_seconds": 48.25,
+    "mmlu": {
+      "total": 500,
+      "correct": 306,
+      "accuracy": 0.612
+    },
+    "gsm8k": {
+      "total": 500,
+      "correct": 445,
+      "accuracy": 0.89
+    },
+    "plain_chat": {
+      "total": 100,
+      "dock_leaks": 0,
+      "empty_responses": 0,
+      "mean_chars": 1066.0
+    }
+  },
+  "dagger_r1_100_gsm8k_diag": {
+    "source_hf_path": "ThecodebtwHGF/spacebench-evals@36c884ad:dagger-r2-rollouts-240/gencap_dagger_r1_100.json",
+    "model": "dagger_r1_100",
+    "seed": 42,
+    "gsm8k_max_tokens": 512,
+    "elapsed_seconds": 27.45,
+    "mmlu": {
+      "total": 0,
+      "correct": 0,
+      "accuracy": null,
+      "truncated_count": 0
+    },
+    "gsm8k": {
+      "total": 1319,
+      "correct": 1048,
+      "accuracy": 0.7945,
+      "truncated_count": 2,
+      "parsed_count": 1319,
+      "mean_chars": 232.0,
+      "mean_completion_tokens": 89.8
+    },
+    "plain_chat": {
+      "total": 0,
+      "dock_leaks": 0,
+      "empty_responses": 0,
+      "mean_chars": 0.0
+    },
+    "gsm8k_unseen": {
+      "total": 200,
+      "correct": 162,
+      "accuracy": 0.81,
+      "truncated_count": 0,
+      "parsed_count": 200,
+      "mean_chars": 223.2,
+      "mean_completion_tokens": 85.0
+    }
+  },
+  "dagger_r1_100_mmlu_and_chat": {
+    "source_hf_path": "ThecodebtwHGF/spacebench-evals@36c884ad:dagger-r1-eval/gencap_dagger_r1_100.json",
+    "model": "dagger_r1_100",
+    "seed": 42,
+    "elapsed_seconds": 25.21,
+    "mmlu": {
+      "total": 500,
+      "correct": 326,
+      "accuracy": 0.652
+    },
+    "gsm8k": {
+      "total": 500,
+      "correct": 407,
+      "accuracy": 0.814
+    },
+    "plain_chat": {
+      "total": 100,
+      "dock_leaks": 0,
+      "empty_responses": 0,
+      "mean_chars": 879.6
+    }
+  }
+}

@@ -1,0 +1,45 @@
+{
+  "arms": [
+    {
+      "encoding": "ladder16",
+      "max_tokens": 128,
+      "max_turns": 600,
+      "max_workers": 64,
+      "name": "custom",
+      "seed": null,
+      "seed_count": 30,
+      "seed_start": null,
+      "skip_baselines": true,
+      "split_preset": "test",
+      "system_instruction": "concise"
+    }
+  ],
+  "client_flavor": "cpu-upgrade",
+  "client_image": "public.ecr.aws/whitecircle/halo:hopper-1.3.0",
+  "conditional_base_max_elapsed_sec": 3120,
+  "dtype": "auto",
+  "enable_prefix_caching": true,
+  "eval_models": [
+    "dagger_r2_100"
+  ],
+  "eval_repeats": 2,
+  "generation_config": "vllm",
+  "lora_modules": [
+    {
+      "alias": "dagger_r2_100",
+      "relpath": "dagger-r2-v1/checkpoint-1462"
+    }
+  ],
+  "lora_repo": "ThecodebtwHGF/qwen3-4b-spacebench-sft-rule4",
+  "lora_revision_sha": "e8f6826e6e2a81507709bc50306bbead13182735",
+  "max_lora_rank": 64,
+  "max_loras": 1,
+  "max_model_len": 8192,
+  "model": "Qwen/Qwen3-4B-Instruct-2507",
+  "run_id": "test-180-dagger-r2-100-final",
+  "server_flavor": "h200",
+  "server_job_id": "6b1616c75f905d980063be7f",
+  "server_launch_epoch": 1796609735,
+  "server_timeout": "78m",
+  "vllm_image": "public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.0"
+}

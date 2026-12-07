@@ -1,0 +1,168 @@
+[
+  {
+    "episodes": 180,
+    "path": "/tmp/runs/test-180-dagger-r2-100-final/dagger_r2_100_draw1_custom.jsonl",
+    "probe": {
+      "accepted": {
+        "first_line": 0,
+        "last_line": 0,
+        "whole": 0
+      },
+      "episodes": 1,
+      "parse_error_turns": 1,
+      "replay_error_count": 0,
+      "replay_errors": []
+    },
+    "rejected_completions": [
+      {
+        "count": 1,
+        "text": "fire 1:7 5:7 9:5 13:12 coast 183"
+      }
+    ],
+    "rejections": [
+      {
+        "count": 1,
+        "message": "parse_error: action parse error 11: a jet pulse is not on the Ladder16 values"
+      }
+    ],
+    "statuses": {
+      "ok": 41164,
+      "parse_error": 1
+    },
+    "summary": {
+      "docked_count": 82,
+      "flights": 180,
+      "generation_errors": 0,
+      "invalid_episodes": 1,
+      "mean_impulse_n_s": 242606.0888888889,
+      "mean_turns": 228.6888888888889,
+      "outcomes": {
+        "contact_out_of_limits": 44,
+        "corridor_breach": 16,
+        "docked": 82,
+        "fuel_exhausted": 36,
+        "hull_collision": 1,
+        "in_flight": 1
+      },
+      "strict_ci95": [
+        0.3611111111111111,
+        0.5055555555555555
+      ],
+      "strict_count": 78,
+      "strict_mean_impulse_n_s": 106925.43589743589,
+      "strict_mean_turns": 209.92307692307693,
+      "strict_rate": 0.43333333333333335,
+      "termination_reasons": {
+        "sim_contact_out_of_limits": 44,
+        "sim_corridor_breach": 16,
+        "sim_docked": 82,
+        "sim_fuel_exhausted": 36,
+        "sim_hull_collision": 1,
+        "truncated_max_turns": 1
+      },
+      "total_completions": 41165,
+      "total_empty_turns": 0,
+      "total_impulse_n_s": 43669096.0,
+      "total_invalid_actions": 1,
+      "total_length_cutoff_turns": 0,
+      "total_turns": 41164
+    },
+    "transcripts": [
+      {
+        "id": "t2_s3001",
+        "turns": [
+          {
+            "error": null,
+            "raw": "fire 1:155 5:155 9:155 13:155 coast 0",
+            "status": "ok",
+            "step_index": 226
+          },
+          {
+            "error": null,
+            "raw": "fire 0:155 4:155 8:155 12:155 coast 0",
+            "status": "ok",
+            "step_index": 227
+          },
+          {
+            "error": null,
+            "raw": "fire 0:22 4:16 8:16 12:29 coast 110",
+            "status": "ok",
+            "step_index": 228
+          },
+          {
+            "error": null,
+            "raw": "fire 1:16 5:16 9:16 13:16 coast 183",
+            "status": "ok",
+            "step_index": 229
+          },
+          {
+            "error": null,
+            "raw": "fire 1:16 5:16 9:16 13:16 coast 183",
+            "status": "ok",
+            "step_index": 230
+          },
+          {
+            "error": null,
+            "raw": "fire 1:16 3:12 5:16 7:9 9:16 13:16 coast 183",
+            "status": "ok",
+            "step_index": 231
+          },
+          {
+            "error": null,
+            "raw": "fire 1:22 5:22 9:22 13:22 coast 110",
+            "status": "ok",
+            "step_index": 232
+          },
+          {
+            "error": null,
+            "raw": "coast 512",
+            "status": "ok",
+            "step_index": 233
+          },
+          {
+            "error": null,
+            "raw": "fire 1:16 3:12 5:16 7:12 9:16 13:16 coast 183",
+            "status": "ok",
+            "step_index": 234
+          },
+          {
+            "error": null,
+            "raw": "fire 1:22 5:22 9:22 13:22 coast 110",
+            "status": "ok",
+            "step_index": 235
+          },
+          {
+            "error": null,
+            "raw": "fire 0:7 5:7 coast 183",
+            "status": "ok",
+            "step_index": 236
+          },
+          {
+            "error": null,
+            "raw": "coast 512",
+            "status": "ok",
+            "step_index": 237
+          },
+          {
+            "error": null,
+            "raw": "fire 1:16 5:12 9:16 13:16 coast 183",
+            "status": "ok",
+            "step_index": 238
+          },
+          {
+            "error": null,
+            "raw": "fire 10:12 14:12 coast 183",
+            "status": "ok",
+            "step_index": 239
+          },
+          {
+            "error": "action parse error 11: a jet pulse is not on the Ladder16 values",
+            "raw": "fire 1:7 5:7 9:5 13:12 coast 183",
+            "status": "parse_error",
+            "step_index": 240
+          }
+        ]
+      }
+    ]
+  }
+]

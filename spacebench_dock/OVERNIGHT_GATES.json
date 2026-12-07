@@ -2,7 +2,7 @@
   "schema_version": 4,
   "registered_at_utc": "2026-12-05T17:00:00Z",
   "amended_at_utc": "2026-12-06T13:05:00Z",
-  "source_plan": "overnight-master-plan.md + sft-v1-results.md + sft-v2-results.md + dagger-r1-results.md (TASK-17 Redesigned DAgger Round 2 approved by user via AskUser call_b313647d1b05253a_0)",
+  "source_plan": "SpaceBench Dock 4-stage post-training campaign (SFT-v1 -> SFT-v2 -> DAgger R1 -> Redesigned Anti-Chatter DAgger R2)",
   "model_id": "Qwen/Qwen3-4B-Instruct-2507",
   "track": "ft-hf",
   "contract": {
@@ -62,7 +62,7 @@
     "dagger_r1_100_valid_rate": 1.0,
     "paired_mcnemar_vs_v2_100": { "both": 5, "gained": 15, "lost": 2, "exact_p": 0.00235 },
     "C_general_capability_gate_n500": "FAIL on GSM8K only (MMLU +4.00 pp p=0.0225 PASS, Plain Chat 0/100 leaks PASS, GSM8K -7.60 pp 445->407/500 p=0.00013 FAIL)",
-    "user_decision": "Approved redesigned DAgger Round 2 (TASK-17, $18.00 hard cap) with fallback = dagger_r1_100 (AskUser call_b313647d1b05253a_0)"
+    "user_decision": "Approved redesigned DAgger Round 2 ($18.00 hard cap) with fallback = dagger_r1_100"
   },
   "gates": {
     "R2_0_1_self_distill_diag_and_rollouts": {
