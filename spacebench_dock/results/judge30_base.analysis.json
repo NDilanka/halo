@@ -1,0 +1,377 @@
+[
+  {
+    "episodes": 30,
+    "path": "/tmp/runs/gencap-4domain-and-judge-r2/Qwen_Qwen3-4B-Instruct-2507_custom-seed0.jsonl",
+    "probe": {
+      "accepted": {
+        "first_line": 0,
+        "last_line": 0,
+        "whole": 0
+      },
+      "episodes": 21,
+      "parse_error_turns": 109,
+      "replay_error_count": 0,
+      "replay_errors": []
+    },
+    "rejected_completions": [
+      {
+        "count": 10,
+        "text": "fire 0:160 coast 39"
+      },
+      {
+        "count": 7,
+        "text": "fire 0:16 fire 2:16 fire 4:16 fire 6:16 coast 39"
+      },
+      {
+        "count": 7,
+        "text": "fire 2:16 fire 3:16 coast 39"
+      },
+      {
+        "count": 5,
+        "text": "coast 1000"
+      },
+      {
+        "count": 4,
+        "text": "coast 3993"
+      },
+      {
+        "count": 4,
+        "text": "fire 2:16 coast 16 fire 3:16 coast 39"
+      },
+      {
+        "count": 4,
+        "text": "fire 0:100 fire 1:100 fire 2:100 fire 3:100 fire 4:100 fire 5:100 fire 6:100 fire 7:100 fire 8:100 fire 9:100 fire 10:100 fire 11:100 fire 12:100 fire 13:100..."
+      },
+      {
+        "count": 4,
+        "text": "fire 0:160 fire 1:160 fire 2:160 fire 3:160 fire 4:160 fire 5:160 fire 6:160 fire 7:160 fire 8:160 fire 9:160 fire 10:160 fire 11:160 fire 12:160 fire 13:160..."
+      },
+      {
+        "count": 3,
+        "text": "fire 0:90 fire 1:90 fire 2:90 fire 3:90 fire 4:90 fire 5:90 fire 6:90 fire 7:90 fire 8:90 fire 9:90 fire 10:90 fire 11:90 fire 12:90 fire 13:90 fire 14:90 fi..."
+      },
+      {
+        "count": 3,
+        "text": "fire 0:100 fire 1:100 fire 2:100 fire 3:100 fire 4:100 fire 5:100 fire 6:100 fire 7:100 fire 8:100 fire 9:100 fire 10:100 fire 11:100 fire 12:100 fire 13:100..."
+      },
+      {
+        "count": 3,
+        "text": "fire 0:100 coast 100"
+      },
+      {
+        "count": 2,
+        "text": "coast 88"
+      },
+      {
+        "count": 2,
+        "text": "coast 3966"
+      },
+      {
+        "count": 2,
+        "text": "fire 0:16 coast 14 fire 2:16 coast 14 fire 4:16 coast 14 fire 6:16 coast 14"
+      },
+      {
+        "count": 2,
+        "text": "fire 2:16 coast 16 fire 3:16"
+      },
+      {
+        "count": 2,
+        "text": "fire 2:16 fire 3:16"
+      },
+      {
+        "count": 2,
+        "text": "fire 2:16 coast 39 fire 3:16"
+      },
+      {
+        "count": 2,
+        "text": "fire 0:16 fire 1:16 fire 2:16 fire 3:16 coast 39"
+      },
+      {
+        "count": 2,
+        "text": "fire 0:160 fire 1:160 fire 2:160 fire 3:160 fire 4:160 fire 5:160 fire 6:160 fire 7:160 fire 8:160 fire 9:160 fire 10:160 fire 11:160 fire 12:160 fire 13:160..."
+      },
+      {
+        "count": 2,
+        "text": "fire 0:1162"
+      }
+    ],
+    "rejections": [
+      {
+        "count": 51,
+        "message": "parse_error: action parse error 4: a jet pulse is not of the form jet:ticks"
+      },
+      {
+        "count": 23,
+        "message": "parse_error: action parse error 12: the coast is not on the Ladder16 values"
+      },
+      {
+        "count": 18,
+        "message": "parse_error: action parse error 11: a jet pulse is not on the Ladder16 values"
+      },
+      {
+        "count": 11,
+        "message": "parse_error: action parse error 10: text follows the coast count"
+      },
+      {
+        "count": 6,
+        "message": "parse_error: action parse error 9: the coast keyword or its tick count is missing"
+      },
+      {
+        "count": 1,
+        "message": "command_error: command error 1: the command lasts zero ticks"
+      },
+      {
+        "count": 1,
+        "message": "command_error: command error 4: the command is longer than the turn cap"
+      }
+    ],
+    "statuses": {
+      "command_error": 2,
+      "length_cutoff": 1,
+      "ok": 12347,
+      "parse_error": 109
+    },
+    "summary": {
+      "docked_count": 0,
+      "flights": 30,
+      "generation_errors": 0,
+      "invalid_episodes": 21,
+      "mean_impulse_n_s": 24332.933333333334,
+      "mean_turns": 411.56666666666666,
+      "outcomes": {
+        "corridor_breach": 8,
+        "in_flight": 16,
+        "timeout": 6
+      },
+      "strict_ci95": [
+        0.0,
+        0.0
+      ],
+      "strict_count": 0,
+      "strict_mean_impulse_n_s": 0.0,
+      "strict_mean_turns": 0.0,
+      "strict_rate": 0.0,
+      "termination_reasons": {
+        "invalid_action_limit": 2,
+        "sim_corridor_breach": 8,
+        "sim_timeout": 6,
+        "truncated_max_turns": 14
+      },
+      "total_completions": 12459,
+      "total_empty_turns": 0,
+      "total_impulse_n_s": 729988.0,
+      "total_invalid_actions": 111,
+      "total_length_cutoff_turns": 1,
+      "total_turns": 12347
+    },
+    "transcripts": [
+      {
+        "id": "t1_s1000001",
+        "turns": [
+          {
+            "error": null,
+            "raw": "coast 110",
+            "status": "ok",
+            "step_index": 2
+          },
+          {
+            "error": null,
+            "raw": "coast 183",
+            "status": "ok",
+            "step_index": 3
+          },
+          {
+            "error": null,
+            "raw": "coast 306",
+            "status": "ok",
+            "step_index": 4
+          },
+          {
+            "error": null,
+            "raw": "coast 512",
+            "status": "ok",
+            "step_index": 5
+          },
+          {
+            "error": null,
+            "raw": "coast 856",
+            "status": "ok",
+            "step_index": 6
+          },
+          {
+            "error": null,
+            "raw": "coast 1431",
+            "status": "ok",
+            "step_index": 7
+          },
+          {
+            "error": null,
+            "raw": "coast 2392",
+            "status": "ok",
+            "step_index": 8
+          },
+          {
+            "error": null,
+            "raw": "coast 4000",
+            "status": "ok",
+            "step_index": 9
+          },
+          {
+            "error": null,
+            "raw": "coast 4000",
+            "status": "ok",
+            "step_index": 10
+          },
+          {
+            "error": null,
+            "raw": "coast 4000",
+            "status": "ok",
+            "step_index": 11
+          },
+          {
+            "error": null,
+            "raw": "coast 4000",
+            "status": "ok",
+            "step_index": 12
+          },
+          {
+            "error": null,
+            "raw": "coast 4000",
+            "status": "ok",
+            "step_index": 13
+          },
+          {
+            "error": null,
+            "raw": "coast 4000",
+            "status": "ok",
+            "step_index": 14
+          },
+          {
+            "error": null,
+            "raw": "coast 4000",
+            "status": "ok",
+            "step_index": 15
+          },
+          {
+            "error": "action parse error 12: the coast is not on the Ladder16 values",
+            "raw": "coast 2561",
+            "status": "parse_error",
+            "step_index": 16
+          }
+        ]
+      },
+      {
+        "id": "t1_s1000003",
+        "turns": [
+          {
+            "error": null,
+            "raw": "coast 66",
+            "status": "ok",
+            "step_index": 1
+          },
+          {
+            "error": null,
+            "raw": "coast 110",
+            "status": "ok",
+            "step_index": 2
+          },
+          {
+            "error": null,
+            "raw": "coast 183",
+            "status": "ok",
+            "step_index": 3
+          },
+          {
+            "error": null,
+            "raw": "coast 306",
+            "status": "ok",
+            "step_index": 4
+          },
+          {
+            "error": null,
+            "raw": "coast 512",
+            "status": "ok",
+            "step_index": 5
+          },
+          {
+            "error": null,
+            "raw": "coast 856",
+            "status": "ok",
+            "step_index": 6
+          },
+          {
+            "error": null,
+            "raw": "coast 1431",
+            "status": "ok",
+            "step_index": 7
+          },
+          {
+            "error": null,
+            "raw": "coast 2392",
+            "status": "ok",
+            "step_index": 8
+          },
+          {
+            "error": null,
+            "raw": "coast 4000",
+            "status": "ok",
+            "step_index": 9
+          },
+          {
+            "error": null,
+            "raw": "coast 4000",
+            "status": "ok",
+            "step_index": 10
+          },
+          {
+            "error": null,
+            "raw": "coast 4000",
+            "status": "ok",
+            "step_index": 11
+          },
+          {
+            "error": null,
+            "raw": "coast 4000",
+            "status": "ok",
+            "step_index": 12
+          },
+          {
+            "error": null,
+            "raw": "coast 4000",
+            "status": "ok",
+            "step_index": 13
+          },
+          {
+            "error": null,
+            "raw": "coast 4000",
+            "status": "ok",
+            "step_index": 14
+          },
+          {
+            "error": "action parse error 12: the coast is not on the Ladder16 values",
+            "raw": "coast 3993",
+            "status": "parse_error",
+            "step_index": 15
+          }
+        ]
+      },
+      {
+        "id": "t3_s1000000",
+        "turns": [
+          {
+            "error": null,
+            "raw": "coast 39",
+            "status": "ok",
+            "step_index": 0
+          },
+          {
+            "error": "action parse error 11: a jet pulse is not on the Ladder16 values",
+            "raw": "fire 0:160 coast 39",
+            "status": "parse_error",
+            "step_index": 1
+          }
+        ]
+      }
+    ]
+  }
+]

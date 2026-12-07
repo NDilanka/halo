@@ -1,0 +1,57 @@
+[
+  {
+    "episodes": 30,
+    "path": "/tmp/runs/gencap-4domain-and-judge-r2/dagger_r2_100_custom-seed0.jsonl",
+    "probe": {
+      "accepted": {
+        "first_line": 0,
+        "last_line": 0,
+        "whole": 0
+      },
+      "episodes": 0,
+      "parse_error_turns": 0,
+      "replay_error_count": 0,
+      "replay_errors": []
+    },
+    "rejected_completions": [],
+    "rejections": [],
+    "statuses": {
+      "ok": 6812
+    },
+    "summary": {
+      "docked_count": 15,
+      "flights": 30,
+      "generation_errors": 0,
+      "invalid_episodes": 0,
+      "mean_impulse_n_s": 271496.86666666664,
+      "mean_turns": 227.06666666666666,
+      "outcomes": {
+        "contact_out_of_limits": 4,
+        "corridor_breach": 2,
+        "docked": 15,
+        "fuel_exhausted": 9
+      },
+      "strict_ci95": [
+        0.26666666666666666,
+        0.6666666666666666
+      ],
+      "strict_count": 14,
+      "strict_mean_impulse_n_s": 102651.0,
+      "strict_mean_turns": 208.85714285714286,
+      "strict_rate": 0.4666666666666667,
+      "termination_reasons": {
+        "sim_contact_out_of_limits": 4,
+        "sim_corridor_breach": 2,
+        "sim_docked": 15,
+        "sim_fuel_exhausted": 9
+      },
+      "total_completions": 6812,
+      "total_empty_turns": 0,
+      "total_impulse_n_s": 8144906.0,
+      "total_invalid_actions": 0,
+      "total_length_cutoff_turns": 0,
+      "total_turns": 6812
+    },
+    "transcripts": []
+  }
+]
