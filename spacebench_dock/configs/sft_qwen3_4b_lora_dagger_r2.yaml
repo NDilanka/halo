@@ -28,7 +28,7 @@ num_train_epochs: 1.0
 per_device_train_batch_size: 4
 per_device_eval_batch_size: 4
 gradient_accumulation_steps: 4
-learning_rate: 3.0e-5
+learning_rate: 4.0e-5
 lr_scheduler_type: cosine
 warmup_steps: 50
 seed: 42
@@ -36,7 +36,7 @@ seed: 42
 eval_strategy: steps
 eval_steps: 250
 save_strategy: steps
-save_steps: 750
+save_steps: 731
 save_total_limit: 5
 save_only_model: true
 
