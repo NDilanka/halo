@@ -28,6 +28,20 @@
       "ffi_replay_canonical_hashes": "300/300",
       "cpu_classical_strict": 28,
       "cpu_rule4_strict": 29
+    },
+    "ifeval_verifier": {
+      "spec": "google-research/instruction_following_eval evaluation_lib.py:93,143-146 (non-empty stripped text required for strict and all 8 loose variants; exact nltk word_tokenize and ParagraphFirstWordCheck parity; bit-exact 539/539 deterministic prompt / 830/830 instruction parity per model with Google evaluation_lib.py, plus deterministic literal character counting on non-alpha letter_frequency keys 1122 \"#\" and 1129 \"!\" where upstream random.choice() is nondeterministic)",
+      "nltk_version": "3.10.4",
+      "nltk_sentence_tokenizer": "punkt_tab",
+      "langdetect_version": "1.0.9",
+      "langdetect_seed": 0,
+      "source_hf_repo": "ThecodebtwHGF/spacebench-evals",
+      "source_hf_revision": "b5057a66f3ab81fabd9181e829d3056befd67725",
+      "base_raw_sha256": "e877f8cbeff628a717b2517613f39f369b57558ca8bc25c0e82d3cda2c8da8e6",
+      "r2_raw_sha256": "b8bd12dda2b26eeec9d67d3a73a3e5412c1aff54231d340ec36e24ff076ea9d5",
+      "prompts_aligned": 541,
+      "instructions_aligned": 834,
+      "instruction_clustering_note": "The 834 instructions are nested within 541 prompts; instruction-level exact McNemar p-values treat individual instructions as paired units without prompt-cluster adjustment."
     }
   },
   "ifeval_base": {
@@ -35,13 +49,13 @@
     "total_prompts": 541,
     "prompt_strict_count": 447,
     "prompt_strict_acc": 0.8262,
-    "prompt_loose_count": 478,
-    "prompt_loose_acc": 0.8835,
+    "prompt_loose_count": 466,
+    "prompt_loose_acc": 0.8614,
     "total_instructions": 834,
     "instruction_strict_count": 734,
     "instruction_strict_acc": 0.8801,
-    "instruction_loose_count": 766,
-    "instruction_loose_acc": 0.9185,
+    "instruction_loose_count": 753,
+    "instruction_loose_acc": 0.9029,
     "truncated_count": 47,
     "dock_leak_count": 0,
     "mean_completion_tokens": 372.6,
@@ -50,10 +64,10 @@
     "per_category": {
       "change_case": {
         "total": 89,
-        "strict_count": 77,
-        "strict_acc": 0.8652,
-        "loose_count": 82,
-        "loose_acc": 0.9213
+        "strict_count": 78,
+        "strict_acc": 0.8764,
+        "loose_count": 80,
+        "loose_acc": 0.8989
       },
       "combination": {
         "total": 65,
@@ -80,8 +94,8 @@
         "total": 163,
         "strict_count": 137,
         "strict_acc": 0.8405,
-        "loose_count": 143,
-        "loose_acc": 0.8773
+        "loose_count": 140,
+        "loose_acc": 0.8589
       },
       "language": {
         "total": 31,
@@ -92,10 +106,10 @@
       },
       "length_constraints": {
         "total": 143,
-        "strict_count": 112,
-        "strict_acc": 0.7832,
-        "loose_count": 129,
-        "loose_acc": 0.9021
+        "strict_count": 111,
+        "strict_acc": 0.7762,
+        "loose_count": 121,
+        "loose_acc": 0.8462
       },
       "punctuation": {
         "total": 66,
@@ -111,20 +125,21 @@
         "loose_count": 64,
         "loose_acc": 0.9552
       }
-    }
+    },
+    "langdetect_seed": 0
   },
   "ifeval_r2": {
     "max_tokens": 1024,
     "total_prompts": 541,
     "prompt_strict_count": 431,
     "prompt_strict_acc": 0.7967,
-    "prompt_loose_count": 450,
-    "prompt_loose_acc": 0.8318,
+    "prompt_loose_count": 444,
+    "prompt_loose_acc": 0.8207,
     "total_instructions": 834,
     "instruction_strict_count": 718,
     "instruction_strict_acc": 0.8609,
-    "instruction_loose_count": 741,
-    "instruction_loose_acc": 0.8885,
+    "instruction_loose_count": 733,
+    "instruction_loose_acc": 0.8789,
     "truncated_count": 36,
     "dock_leak_count": 0,
     "mean_completion_tokens": 356.2,
@@ -133,10 +148,10 @@
     "per_category": {
       "change_case": {
         "total": 89,
-        "strict_count": 73,
-        "strict_acc": 0.8202,
-        "loose_count": 78,
-        "loose_acc": 0.8764
+        "strict_count": 74,
+        "strict_acc": 0.8315,
+        "loose_count": 75,
+        "loose_acc": 0.8427
       },
       "combination": {
         "total": 65,
@@ -163,8 +178,8 @@
         "total": 163,
         "strict_count": 132,
         "strict_acc": 0.8098,
-        "loose_count": 139,
-        "loose_acc": 0.8528
+        "loose_count": 136,
+        "loose_acc": 0.8344
       },
       "language": {
         "total": 31,
@@ -175,10 +190,10 @@
       },
       "length_constraints": {
         "total": 143,
-        "strict_count": 109,
-        "strict_acc": 0.7622,
-        "loose_count": 116,
-        "loose_acc": 0.8112
+        "strict_count": 108,
+        "strict_acc": 0.7552,
+        "loose_count": 114,
+        "loose_acc": 0.7972
       },
       "punctuation": {
         "total": 66,
@@ -194,7 +209,8 @@
         "loose_count": 63,
         "loose_acc": 0.9403
       }
-    }
+    },
+    "langdetect_seed": 0
   },
   "bfcl_base": {
     "max_tokens": 256,
@@ -374,39 +390,39 @@
   "mcnemar": {
     "ifeval_prompt_strict": {
       "n_paired": 541,
-      "base_only_correct_b": 40,
-      "cand_only_correct_c": 24,
+      "base_only_correct_b": 41,
+      "cand_only_correct_c": 25,
       "base_accuracy": 0.8262,
       "cand_accuracy": 0.7967,
       "delta_pts": -2.96,
-      "mcnemar_exact_p": 0.059941
+      "mcnemar_exact_p": 0.064018
     },
     "ifeval_prompt_loose": {
       "n_paired": 541,
-      "base_only_correct_b": 47,
-      "cand_only_correct_c": 19,
-      "base_accuracy": 0.8835,
-      "cand_accuracy": 0.8318,
-      "delta_pts": -5.18,
-      "mcnemar_exact_p": 0.000756
+      "base_only_correct_b": 44,
+      "cand_only_correct_c": 22,
+      "base_accuracy": 0.8614,
+      "cand_accuracy": 0.8207,
+      "delta_pts": -4.07,
+      "mcnemar_exact_p": 0.00921
     },
     "ifeval_inst_strict": {
       "n_paired": 834,
-      "base_only_correct_b": 52,
-      "cand_only_correct_c": 36,
+      "base_only_correct_b": 53,
+      "cand_only_correct_c": 37,
       "base_accuracy": 0.8801,
       "cand_accuracy": 0.8609,
       "delta_pts": -1.92,
-      "mcnemar_exact_p": 0.109295
+      "mcnemar_exact_p": 0.113344
     },
     "ifeval_inst_loose": {
       "n_paired": 834,
-      "base_only_correct_b": 51,
-      "cand_only_correct_c": 26,
-      "base_accuracy": 0.9185,
-      "cand_accuracy": 0.8885,
-      "delta_pts": -3.0,
-      "mcnemar_exact_p": 0.005871
+      "base_only_correct_b": 53,
+      "cand_only_correct_c": 33,
+      "base_accuracy": 0.9029,
+      "cand_accuracy": 0.8789,
+      "delta_pts": -2.4,
+      "mcnemar_exact_p": 0.039854
     },
     "bfcl_overall": {
       "n_paired": 400,
@@ -464,7 +480,7 @@
       "n": 52,
       "base_strict": 40,
       "r2_strict": 37,
-      "base_loose": 45,
+      "base_loose": 43,
       "r2_loose": 39
     },
     "detectable_content:number_placeholders": {
@@ -504,10 +520,10 @@
     },
     "change_case:english_capital": {
       "n": 25,
-      "base_strict": 20,
+      "base_strict": 21,
       "r2_strict": 16,
       "base_loose": 22,
-      "r2_loose": 19
+      "r2_loose": 17
     },
     "detectable_format:multiple_sections": {
       "n": 14,
@@ -519,9 +535,9 @@
     "change_case:capital_word_frequency": {
       "n": 25,
       "base_strict": 20,
-      "r2_strict": 20,
-      "base_loose": 23,
-      "r2_loose": 22
+      "r2_strict": 21,
+      "base_loose": 21,
+      "r2_loose": 21
     },
     "startend:quotation": {
       "n": 41,
@@ -569,8 +585,8 @@
       "n": 33,
       "base_strict": 23,
       "r2_strict": 20,
-      "base_loose": 25,
-      "r2_loose": 23
+      "base_loose": 23,
+      "r2_loose": 21
     },
     "startend:end_checker": {
       "n": 26,
@@ -584,21 +600,21 @@
       "base_strict": 40,
       "r2_strict": 41,
       "base_loose": 42,
-      "r2_loose": 44
+      "r2_loose": 43
     },
     "keywords:frequency": {
       "n": 42,
       "base_strict": 35,
       "r2_strict": 35,
-      "base_loose": 37,
+      "base_loose": 36,
       "r2_loose": 36
     },
     "length_constraints:number_sentences": {
       "n": 52,
       "base_strict": 37,
       "r2_strict": 37,
-      "base_loose": 47,
-      "r2_loose": 40
+      "base_loose": 42,
+      "r2_loose": 39
     },
     "detectable_content:postscript": {
       "n": 26,
@@ -609,10 +625,10 @@
     },
     "length_constraints:nth_paragraph_first_word": {
       "n": 12,
-      "base_strict": 10,
-      "r2_strict": 10,
-      "base_loose": 11,
-      "r2_loose": 11
+      "base_strict": 9,
+      "r2_strict": 9,
+      "base_loose": 10,
+      "r2_loose": 10
     },
     "detectable_format:constrained_response": {
       "n": 10,

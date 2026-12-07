@@ -121,8 +121,12 @@ _LATIN_STOPWORDS: dict[str, set[str]] = {
 
 try:
     import langdetect as _langdetect_mod  # type: ignore[import-not-found]
+    from langdetect import DetectorFactory as _LangdetectFactory  # type: ignore[import-not-found]
+
+    _LangdetectFactory.seed = 0
 except ImportError:
     _langdetect_mod = None
+    _LangdetectFactory = None
 
 try:
     import nltk.tokenize as _nltk_tok  # type: ignore[import-not-found]
@@ -130,22 +134,55 @@ except ImportError:
     _nltk_tok = None
 
 
+def _ensure_langdetect_ready(*, allow_fallback: bool = False) -> bool:
+    """Verify langdetect is importable and seeded deterministically (seed=0)."""
+    if _langdetect_mod is not None:
+        if _LangdetectFactory is not None:
+            _LangdetectFactory.seed = 0
+        return True
+    if not allow_fallback:
+        raise RuntimeError(
+            "langdetect is required for official IFEval scoring; install langdetect "
+            "or pass allow_fallback=True for non-official scoring."
+        )
+    return False
+
+
+def _nltk_punkt_available() -> bool:
+    """Return True only if nltk.tokenize.sent_tokenize actually executes with punkt data."""
+    if _nltk_tok is None:
+        return False
+    try:
+        _nltk_tok.sent_tokenize("Hello world.")
+        return True
+    except LookupError:
+        return False
+
+
 def _count_words(text: str) -> int:
     # Matches official IFEval RegexpTokenizer(r"\w+")
     return len(re.findall(r"\w+", text, flags=re.UNICODE))
 
 
-def _count_sentences(text: str) -> int:
+def _count_sentences(text: str, *, allow_fallback: bool = False) -> int:
+    """Count sentences using official NLTK punkt; fail loud if missing unless allow_fallback=True."""
     if _nltk_tok is not None:
         try:
             return len(_nltk_tok.sent_tokenize(text))
-        except LookupError:
-            pass
-    # Deterministic Punkt-like fallback when nltk punkt data is absent.
+        except LookupError as exc:
+            if not allow_fallback:
+                raise RuntimeError(
+                    "NLTK punkt/punkt_tab data is missing for official IFEval sentence counting; "
+                    "download nltk punkt_tab and punkt or pass allow_fallback=True."
+                ) from exc
+    elif not allow_fallback:
+        raise RuntimeError(
+            "nltk is required for official IFEval sentence counting; install nltk with punkt_tab/punkt "
+            "or pass allow_fallback=True."
+        )
     cleaned = text.strip()
     if not cleaned:
         return 0
-    # Split on sentence-ending punctuation followed by whitespace or end, ignoring common abbreviations.
     abbrev_safe = re.sub(r"\b(Mr|Mrs|Ms|Dr|Prof|Sr|Jr|St|vs|etc|e\.g|i\.e)\.", r"\1<DOT>", cleaned)
     parts = [p.strip() for p in re.split(r"(?<=[.!?])\s+(?=[A-Z0-9\"'(\[\*]|$)", abbrev_safe) if p.strip()]
     return max(1, len(parts))
@@ -160,16 +197,16 @@ def _check_relation(actual: int, relation: str, target: int) -> bool:
     raise ValueError(f"Unsupported IFEval relation: {relation!r}")
 
 
-def _detect_language(text: str, expected: str) -> bool:
+def _detect_language(text: str, expected: str, *, allow_fallback: bool = False) -> bool:
     s = text.strip()
     if not s:
         return False
-    if _langdetect_mod is not None:
+    if _ensure_langdetect_ready(allow_fallback=allow_fallback):
         try:
             return str(_langdetect_mod.detect(s)).lower() == expected.lower()
         except Exception:
             return False
-    # Deterministic script/stopword fallback when langdetect is unavailable.
+    # Deterministic script/stopword fallback when explicitly enabled via allow_fallback=True.
     exp = expected.lower()
     letters = [ch for ch in s if ch.isalpha()]
     if not letters:
@@ -196,7 +233,13 @@ def _detect_language(text: str, expected: str) -> bool:
     return False
 
 
-def _ifeval_check_single(response: str, instruction_id: str, kwargs: dict[str, Any]) -> bool:
+def _ifeval_check_single(
+    response: str,
+    instruction_id: str,
+    kwargs: dict[str, Any],
+    *,
+    allow_fallback: bool = False,
+) -> bool:
     """Official Google IFEval deterministic verifier for one instruction_id."""
     kw = {k: v for k, v in kwargs.items() if v is not None}
 
@@ -219,10 +262,10 @@ def _ifeval_check_single(response: str, instruction_id: str, kwargs: dict[str, A
         return _check_relation(actual, str(kw["let_relation"]), int(kw["let_frequency"]))
 
     if instruction_id == "language:response_language":
-        return _detect_language(response, str(kw["language"]))
+        return _detect_language(response, str(kw["language"]), allow_fallback=allow_fallback)
 
     if instruction_id == "length_constraints:number_sentences":
-        actual = _count_sentences(response)
+        actual = _count_sentences(response, allow_fallback=allow_fallback)
         return _check_relation(actual, str(kw["relation"]), int(kw["num_sentences"]))
 
     if instruction_id == "length_constraints:number_paragraphs":
@@ -241,18 +284,24 @@ def _ifeval_check_single(response: str, instruction_id: str, kwargs: dict[str, A
         return _check_relation(actual, str(kw["relation"]), int(kw["num_words"]))
 
     if instruction_id == "length_constraints:nth_paragraph_first_word":
-        paragraphs = [p for p in re.split(r"\n\n", response) if p.strip()]
-        num_paragraphs = int(kw["num_paragraphs"])
+        # Matches google-research/instruction_following_eval ParagraphFirstWordCheck.check_following
+        paragraphs = re.split(r"\n\n", response)
+        num_paragraphs = sum(1 for p in paragraphs if p.strip())
+        target_num = int(kw["num_paragraphs"])
         nth = int(kw["nth_paragraph"])
-        first_word = str(kw["first_word"]).lower()
-        if len(paragraphs) != num_paragraphs or nth < 1 or nth > len(paragraphs):
+        first_word_expected = str(kw["first_word"]).lower()
+        if nth < 1 or nth > num_paragraphs or nth > len(paragraphs):
             return False
         target_para = paragraphs[nth - 1].strip()
         if not target_para:
             return False
-        raw_first = target_para.split()[0].strip().lstrip("'\"(")
-        cleaned_first = re.sub(r"[^a-zA-Z0-9]+$", "", raw_first).lower()
-        return cleaned_first == first_word
+        raw_word = target_para.split()[0].strip().lstrip("'").lstrip('"')
+        first_word = ""
+        for ch in raw_word:
+            if ch in {".", ",", "?", "!", "'", '"'}:
+                break
+            first_word += ch.lower()
+        return num_paragraphs == target_num and first_word == first_word_expected
 
     if instruction_id == "detectable_content:number_placeholders":
         placeholders = re.findall(r"\[.*?\]", response)
@@ -335,15 +384,28 @@ def _ifeval_check_single(response: str, instruction_id: str, kwargs: dict[str, A
         return len(val) > 1 and val[0] == '"' and val[-1] == '"'
 
     if instruction_id == "change_case:capital_word_frequency":
-        words = re.findall(r"\b\w+\b", response, flags=re.UNICODE)
-        cap_words = sum(1 for w in words if w.isupper() and any(ch.isalpha() for ch in w))
+        # Matches google-research/instruction_following_eval CapitalWordFrequencyChecker.check_following
+        if _nltk_tok is not None:
+            try:
+                words = _nltk_tok.word_tokenize(response)
+            except LookupError as exc:
+                if not allow_fallback:
+                    raise RuntimeError(
+                        "NLTK punkt/punkt_tab data is missing for official IFEval word tokenization."
+                    ) from exc
+                words = re.findall(r"\b\w+\b", response, flags=re.UNICODE)
+        elif not allow_fallback:
+            raise RuntimeError("nltk is required for official IFEval capital_word_frequency scoring.")
+        else:
+            words = re.findall(r"\b\w+\b", response, flags=re.UNICODE)
+        cap_words = sum(1 for w in words if w.isupper())
         return _check_relation(cap_words, str(kw["capital_relation"]), int(kw["capital_frequency"]))
 
     if instruction_id == "change_case:english_capital":
-        return response.isupper() and _detect_english_like(response)
+        return response.isupper() and _detect_english_like(response, allow_fallback=allow_fallback)
 
     if instruction_id == "change_case:english_lowercase":
-        return response.islower() and _detect_english_like(response)
+        return response.islower() and _detect_english_like(response, allow_fallback=allow_fallback)
 
     if instruction_id == "punctuation:no_comma":
         return "," not in response
@@ -351,8 +413,8 @@ def _ifeval_check_single(response: str, instruction_id: str, kwargs: dict[str, A
     raise ValueError(f"Unknown IFEval instruction_id: {instruction_id!r}")
 
 
-def _detect_english_like(text: str) -> bool:
-    if _langdetect_mod is not None:
+def _detect_english_like(text: str, *, allow_fallback: bool = False) -> bool:
+    if _ensure_langdetect_ready(allow_fallback=allow_fallback):
         try:
             return str(_langdetect_mod.detect(text)).lower() == "en"
         except Exception:
@@ -365,16 +427,15 @@ def _detect_english_like(text: str) -> bool:
 
 
 def _ifeval_loose_variants(response: str) -> list[str]:
-    """Official Google IFEval 8 loose response variants."""
+    """Official Google IFEval 8 loose response variants (evaluation_lib.py:124-137)."""
     lines = response.split("\n")
     rm_first = "\n".join(lines[1:]).strip()
     rm_last = "\n".join(lines[:-1]).strip()
     rm_both = "\n".join(lines[1:-1]).strip()
-    r = response.strip()
-    r_nostar = r.replace("*", "")
+    revised = response.replace("*", "")
     return [
-        r,
-        r_nostar,
+        response,
+        revised,
         rm_first,
         rm_last,
         rm_both,
@@ -384,15 +445,26 @@ def _ifeval_loose_variants(response: str) -> list[str]:
     ]
 
 
-def score_ifeval_item(response: str, instruction_ids: list[str], kwargs_list: list[dict[str, Any]]) -> dict[str, Any]:
-    """Score one IFEval prompt under both official strict and loose rules."""
+def score_ifeval_item(
+    response: str,
+    instruction_ids: list[str],
+    kwargs_list: list[dict[str, Any]],
+    *,
+    allow_fallback: bool = False,
+) -> dict[str, Any]:
+    """Score one IFEval prompt under official strict and loose rules (evaluation_lib.py:93,143-146).
+
+    Matches Google's official evaluation_lib.py: both strict responses and every loose variant must
+    be non-empty after ``.strip()`` before ``check_following`` is evaluated.
+    """
+    has_strict_text = bool(response.strip())
     strict_list = [
-        _ifeval_check_single(response, iid, kw)
+        has_strict_text and _ifeval_check_single(response, iid, kw, allow_fallback=allow_fallback)
         for iid, kw in zip(instruction_ids, kwargs_list, strict=True)
     ]
     variants = _ifeval_loose_variants(response)
     loose_list = [
-        any(_ifeval_check_single(v, iid, kw) for v in variants)
+        any(bool(v.strip()) and _ifeval_check_single(v, iid, kw, allow_fallback=allow_fallback) for v in variants)
         for iid, kw in zip(instruction_ids, kwargs_list, strict=True)
     ]
     return {
@@ -403,7 +475,7 @@ def score_ifeval_item(response: str, instruction_ids: list[str], kwargs_list: li
     }
 
 
-def summarize_ifeval(items: list[dict[str, Any]]) -> dict[str, Any]:
+def summarize_ifeval(items: list[dict[str, Any]], *, allow_fallback: bool = False) -> dict[str, Any]:
     n = len(items)
     p_strict = sum(1 for r in items if r["prompt_strict"])
     p_loose = sum(1 for r in items if r["prompt_loose"])
@@ -431,6 +503,10 @@ def summarize_ifeval(items: list[dict[str, Any]]) -> dict[str, Any]:
     truncated = sum(1 for r in items if r.get("finish_reason") == "length")
     leaks = sum(1 for r in items if r.get("dock_leak"))
     toks = [r["completion_tokens"] for r in items if r.get("completion_tokens") is not None]
+    nltk_ok = _nltk_punkt_available()
+    if not allow_fallback and not nltk_ok:
+        raise RuntimeError("NLTK punkt/punkt_tab tokenizer is not available; cannot report official nltk backend.")
+    lang_ok = _ensure_langdetect_ready(allow_fallback=allow_fallback)
     return {
         "total_prompts": n,
         "prompt_strict_count": p_strict,
@@ -445,8 +521,9 @@ def summarize_ifeval(items: list[dict[str, Any]]) -> dict[str, Any]:
         "truncated_count": truncated,
         "dock_leak_count": leaks,
         "mean_completion_tokens": round(sum(toks) / len(toks), 1) if toks else None,
-        "langdetect_backend": "langdetect" if _langdetect_mod is not None else "script_fallback",
-        "sentence_backend": "nltk" if _nltk_tok is not None else "regex_fallback",
+        "langdetect_backend": "langdetect" if lang_ok else "script_fallback",
+        "langdetect_seed": 0 if lang_ok else None,
+        "sentence_backend": "nltk" if nltk_ok else "regex_fallback",
         "per_category": per_category,
     }
 
@@ -931,17 +1008,57 @@ def evaluate_model(
     return report
 
 
-def rescore_ifeval_report(path: Path) -> dict[str, Any]:
-    """Re-score saved IFEval raw completions using currently installed langdetect/nltk."""
+def rescore_ifeval_report(path: Path, *, allow_fallback: bool = False) -> dict[str, Any]:
+    """Re-score saved IFEval raw completions using official langdetect(seed=0) + NLTK punkt."""
+    _ensure_langdetect_ready(allow_fallback=allow_fallback)
+    if not allow_fallback and not _nltk_punkt_available():
+        raise RuntimeError(
+            "NLTK punkt/punkt_tab data is required for official IFEval rescoring; "
+            "download punkt_tab/punkt or pass allow_fallback=True."
+        )
     data = json.loads(path.read_text(encoding="utf-8"))
     items = data["ifeval"]["items"]
     for r in items:
-        scored = score_ifeval_item(r["reply"], r["instruction_id_list"], r["kwargs"])
+        scored = score_ifeval_item(
+            r["reply"],
+            r["instruction_id_list"],
+            r["kwargs"],
+            allow_fallback=allow_fallback,
+        )
         r.update(scored)
         r["correct"] = scored["prompt_strict"]
-    summary = summarize_ifeval(items)
+    summary = summarize_ifeval(items, allow_fallback=allow_fallback)
     data["ifeval"].update(summary)
     return data
+
+
+def verify_ifeval_pair_alignment(
+    base_items: list[dict[str, Any]],
+    cand_items: list[dict[str, Any]],
+) -> tuple[int, int]:
+    """Assert exact 1:1 prompt-ID, prompt-text, and instruction alignment between two IFEval sets."""
+    if len(base_items) != len(cand_items):
+        raise ValueError(f"IFEval prompt count mismatch: base={len(base_items)} vs cand={len(cand_items)}")
+    base_by_idx = {int(r["index"]): r for r in base_items}
+    cand_by_idx = {int(r["index"]): r for r in cand_items}
+    if len(base_by_idx) != len(base_items) or len(cand_by_idx) != len(cand_items):
+        raise ValueError("Duplicate prompt indices found in IFEval items")
+    if set(base_by_idx) != set(cand_by_idx):
+        raise ValueError("IFEval prompt index sets do not match between base and candidate")
+    total_instructions = 0
+    for idx in sorted(base_by_idx):
+        b = base_by_idx[idx]
+        c = cand_by_idx[idx]
+        if b.get("key") != c.get("key"):
+            raise ValueError(f"IFEval key mismatch at index {idx}: {b.get('key')!r} vs {c.get('key')!r}")
+        if b.get("prompt") != c.get("prompt"):
+            raise ValueError(f"IFEval prompt text mismatch at index {idx}")
+        if b["instruction_id_list"] != c["instruction_id_list"]:
+            raise ValueError(f"IFEval instruction_id_list mismatch at index {idx}")
+        if b["kwargs"] != c["kwargs"]:
+            raise ValueError(f"IFEval kwargs mismatch at index {idx}")
+        total_instructions += len(b["instruction_id_list"])
+    return len(base_items), total_instructions
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -974,12 +1091,41 @@ def main(argv: list[str] | None = None) -> int:
     if args.compare_pair:
         base_d = rescore_ifeval_report(Path(args.compare_pair[0]))
         cand_d = rescore_ifeval_report(Path(args.compare_pair[1]))
+        n_prompts, n_insts = verify_ifeval_pair_alignment(base_d["ifeval"]["items"], cand_d["ifeval"]["items"])
+        base_by_idx = {int(r["index"]): r for r in base_d["ifeval"]["items"]}
+        cand_by_idx = {int(r["index"]): r for r in cand_d["ifeval"]["items"]}
+        b_inst_strict, c_inst_strict = [], []
+        b_inst_loose, c_inst_loose = [], []
+        inst_seq = 0
+        for idx in sorted(base_by_idx):
+            br, cr = base_by_idx[idx], cand_by_idx[idx]
+            for bs, cs, bl, cl in zip(
+                br["follow_strict_list"],
+                cr["follow_strict_list"],
+                br["follow_loose_list"],
+                cr["follow_loose_list"],
+                strict=True,
+            ):
+                b_inst_strict.append({"index": inst_seq, "correct": bool(bs)})
+                c_inst_strict.append({"index": inst_seq, "correct": bool(cs)})
+                b_inst_loose.append({"index": inst_seq, "correct": bool(bl)})
+                c_inst_loose.append({"index": inst_seq, "correct": bool(cl)})
+                inst_seq += 1
         out = {
+            "ifeval_alignment": {
+                "prompts": n_prompts,
+                "instructions": n_insts,
+                "langdetect_seed": 0,
+                "sentence_backend": base_d["ifeval"]["sentence_backend"],
+                "note": "Instruction-level McNemar pairs all 834 instructions without prompt-cluster adjustment.",
+            },
             "ifeval_prompt_strict": exact_mcnemar_pvalue(base_d["ifeval"]["items"], cand_d["ifeval"]["items"]),
             "ifeval_prompt_loose": exact_mcnemar_pvalue(
                 [{"index": r["index"], "correct": r["prompt_loose"]} for r in base_d["ifeval"]["items"]],
                 [{"index": r["index"], "correct": r["prompt_loose"]} for r in cand_d["ifeval"]["items"]],
             ),
+            "ifeval_inst_strict": exact_mcnemar_pvalue(b_inst_strict, c_inst_strict),
+            "ifeval_inst_loose": exact_mcnemar_pvalue(b_inst_loose, c_inst_loose),
             "bfcl_overall": exact_mcnemar_pvalue(base_d["bfcl"]["items"], cand_d["bfcl"]["items"]),
             "bfcl_simple": exact_mcnemar_pvalue(
                 [r for r in base_d["bfcl"]["items"] if r["split"] == "simple"],

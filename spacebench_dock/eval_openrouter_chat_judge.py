@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures
+import hashlib
 import importlib
 import json
 import math
@@ -201,12 +202,69 @@ def load_section_items(path: Path, section: str = "plain_chat") -> tuple[str, li
     return model_name, items
 
 
+def _item_prompt_hash(item: dict[str, Any]) -> str | None:
+    raw_hash = item.get("prompt_sha256")
+    if raw_hash:
+        return str(raw_hash).strip().lower()
+    prompt_text = item.get("prompt")
+    if prompt_text is not None and str(prompt_text):
+        return hashlib.sha256(str(prompt_text).encode("utf-8")).hexdigest()
+    return None
+
+
+def _item_identifier(item: dict[str, Any]) -> str | None:
+    if item.get("prompt_id") is not None:
+        return f"prompt_id:{item['prompt_id']}"
+    if item.get("index") is not None:
+        return f"index:{item['index']}"
+    return None
+
+
+def verify_paired_items(
+    base_items: list[dict[str, Any]],
+    cand_items: list[dict[str, Any]],
+    *,
+    allow_unverified_ordinal: bool = False,
+) -> None:
+    """Fail loud if Base and candidate item lists differ in length, prompt_id/index, or prompt_sha256."""
+    if len(base_items) != len(cand_items):
+        raise ValueError(
+            f"Paired item count mismatch: base has {len(base_items)} items, candidate has {len(cand_items)} items. "
+            "Refusing to silently truncate or pair misaligned runs by ordinal."
+        )
+    for pos, (base_it, cand_it) in enumerate(zip(base_items, cand_items, strict=True)):
+        base_id = _item_identifier(base_it)
+        cand_id = _item_identifier(cand_it)
+        base_hash = _item_prompt_hash(base_it)
+        cand_hash = _item_prompt_hash(cand_it)
+
+        if base_id is not None or cand_id is not None:
+            if base_id != cand_id:
+                raise ValueError(
+                    f"Prompt ID mismatch at position {pos}: base={base_id!r} vs cand={cand_id!r}. "
+                    "Both reports must come from the exact same prompt split."
+                )
+        if base_hash is not None or cand_hash is not None:
+            if base_hash != cand_hash:
+                raise ValueError(
+                    f"Prompt SHA-256 mismatch at position {pos}: base={base_hash!r} vs cand={cand_hash!r}. "
+                    "Both reports must answer identical prompts."
+                )
+        if base_id is None and cand_id is None and base_hash is None and cand_hash is None:
+            if not allow_unverified_ordinal:
+                raise ValueError(
+                    f"Item at position {pos} lacks prompt_id/index and prompt_sha256/prompt on both sides. "
+                    "Regenerate reports with eval_general_cap.py (which embeds prompt_id and prompt_sha256) or "
+                    "explicitly pass --allow_unverified_ordinal for legacy archives."
+                )
+
+
 def reconstruct_ultrachat_prompts(chat_n: int, seed: int) -> list[str] | None:
     """Reconstruct the exact UltraChat prompts from eval_general_cap._load_samples if datasets is available."""
     try:
         eval_mod = importlib.import_module("spacebench_dock.eval_general_cap")
-        _, _, _, chat_prompts = eval_mod._load_samples(500, 200, 0, chat_n, seed)
-        return list(chat_prompts)
+        _, _, _, chat_items = eval_mod._load_samples(0, 0, 0, chat_n, seed)
+        return [str(x["prompt"]) if isinstance(x, dict) else str(x) for x in chat_items]
     except Exception:
         return None
 
@@ -219,9 +277,11 @@ def build_balanced_assignments(
     seed: int,
     both_orders: bool = False,
     limit: int | None = None,
+    allow_unverified_ordinal: bool = False,
 ) -> list[JudgeTask]:
-    """Build deterministic, position-balanced blinded A/B tasks for paired chat completions."""
-    n = min(len(base_items), len(cand_items))
+    """Build deterministic, position-balanced blinded A/B tasks for verified paired chat completions."""
+    verify_paired_items(base_items, cand_items, allow_unverified_ordinal=allow_unverified_ordinal)
+    n = len(base_items)
     if limit is not None:
         n = min(n, max(0, limit))
     if n == 0:
@@ -589,6 +649,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--request_timeout", type=float, default=DEFAULT_REQUEST_TIMEOUT)
     parser.add_argument("--max_retries", type=int, default=DEFAULT_MAX_RETRIES)
     parser.add_argument("--output_dir", default="/tmp/spacebench_openrouter_chat_judge")
+    parser.add_argument(
+        "--allow_unverified_ordinal",
+        action="store_true",
+        help="Allow pairing legacy reports that lack prompt_id/index and prompt_sha256 by ordinal position.",
+    )
     parser.add_argument("--dry_run", action="store_true", help="Verify config, keys, debiasing and cost with no calls.")
     return parser.parse_args(argv)
 
@@ -638,8 +703,24 @@ def main(argv: list[str] | None = None) -> int:
         loaded_source = f"hf:{args.hf_repo}@{args.hf_revision[:8]}"
     else:
         n_syn = args.limit if args.limit is not None else 100
-        base_items = [{"reply": f"Base synthetic answer {i}." * 25} for i in range(n_syn)]
-        cand_items = [{"reply": f"Candidate synthetic answer {i}." * 25} for i in range(n_syn)]
+        base_items = [
+            {
+                "prompt_id": f"synthetic:{i}",
+                "prompt": f"Synthetic prompt {i}",
+                "prompt_sha256": hashlib.sha256(f"Synthetic prompt {i}".encode("utf-8")).hexdigest(),
+                "reply": f"Base synthetic answer {i}." * 25,
+            }
+            for i in range(n_syn)
+        ]
+        cand_items = [
+            {
+                "prompt_id": f"synthetic:{i}",
+                "prompt": f"Synthetic prompt {i}",
+                "prompt_sha256": hashlib.sha256(f"Synthetic prompt {i}".encode("utf-8")).hexdigest(),
+                "reply": f"Candidate synthetic answer {i}." * 25,
+            }
+            for i in range(n_syn)
+        ]
 
     prompts: list[str] | None = None
     if args.prompts_json:
@@ -654,6 +735,7 @@ def main(argv: list[str] | None = None) -> int:
         seed=args.seed,
         both_orders=args.both_orders,
         limit=args.limit,
+        allow_unverified_ordinal=args.allow_unverified_ordinal,
     )
 
     if args.dry_run:

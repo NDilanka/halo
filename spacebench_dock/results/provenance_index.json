@@ -1,0 +1,216 @@
+{
+  "schema_version": 1,
+  "candidate": {
+    "base_model": "Qwen/Qwen3-4B-Instruct-2507",
+    "adapter_repo": "ThecodebtwHGF/qwen3-4b-spacebench-sft-rule4",
+    "adapter_subdir": "dagger-r2-v1/checkpoint-1462",
+    "adapter_revision": "e8f6826e6e2a81507709bc50306bbead13182735",
+    "warm_start_subdir": "dagger-r1-v2/checkpoint-1566",
+    "dataset_repo": "ThecodebtwHGF/spacebench-sft-rule4",
+    "dataset_subdir": "dagger_r2_v1",
+    "dataset_revision": "91668f44c2c0d2a46ce7553bc108d949ba5a01b3",
+    "evals_archive_repo": "ThecodebtwHGF/spacebench-evals",
+    "evals_archive_revisions": {
+      "dagger_r1_and_r2_gencap": "36c884ad5768b64c4c52a5bf6e0e60b5b18ad6f8",
+      "test180_4domain_and_judge30": "b5057a66f3ab81fabd9181e829d3056befd67725"
+    },
+    "simulator_source_repo": "https://github.com/NDilanka/spacebench",
+    "simulator_source_commit": "3a64b68eb08573f443677389789ae2c883820f89",
+    "ffi_library_path": "spacebench_dock/lib/libspacebench_dock_ffi.so",
+    "ffi_library_sha256": "5537cda507f5003ab6449654174c75d1056862bdb7974a4057f0c94c5f097acd",
+    "training_config": "spacebench_dock/configs/sft_qwen3_4b_lora_dagger_r2.yaml",
+    "training_config_sha256": "2b75d52cddbf7b3720d0c020762aec5986c848a305ee89298929fb34a93e3e08"
+  },
+  "upstream_datasets_and_benchmarks": {
+    "openai/gsm8k": {
+      "url": "https://huggingface.co/datasets/openai/gsm8k",
+      "config_split": "main / test (n=1319) + train replay source",
+      "version_note": "Loaded via HuggingFace datasets default main split without commit-SHA pinning at run time."
+    },
+    "cais/mmlu": {
+      "url": "https://huggingface.co/datasets/cais/mmlu",
+      "config_split": "all / test (n=500 sample, seed=42) + auxiliary_train replay source",
+      "version_note": "Loaded via HuggingFace datasets default main split without commit-SHA pinning at run time."
+    },
+    "HuggingFaceH4/ultrachat_200k": {
+      "url": "https://huggingface.co/datasets/HuggingFaceH4/ultrachat_200k",
+      "config_split": "test_sft (n=100 sample, seed=42) + train_sft replay source",
+      "version_note": "Loaded via HuggingFace datasets default main split without commit-SHA pinning at run time."
+    },
+    "google/IFEval": {
+      "url": "https://huggingface.co/datasets/google/IFEval",
+      "config_split": "train (full n=541 prompts / 834 instructions)",
+      "verifier": "google-research/instruction_following_eval evaluation_lib.py:93,143-146 (non-empty stripped text required for strict and all 8 loose variants; exact nltk word_tokenize and ParagraphFirstWordCheck parity; bit-exact 539/539 deterministic prompt / 830/830 instruction parity per model with Google evaluation_lib.py, plus deterministic literal character counting on non-alpha letter_frequency keys 1122 \"#\" and 1129 \"!\" where upstream random.choice() is nondeterministic)",
+      "verifier_deps": {
+        "nltk": "3.10.4",
+        "nltk_tokenizer": "punkt_tab",
+        "langdetect": "1.0.9",
+        "langdetect_seed": 0
+      },
+      "version_note": "Loaded via HuggingFace datasets default split; raw replies archived in spacebench-evals@b5057a66 and verified bit-exact against google-research/instruction_following_eval evaluation_lib.py on 539/539 deterministic prompts per model."
+    },
+    "gorilla-llm/Berkeley-Function-Calling-Leaderboard": {
+      "url": "https://huggingface.co/datasets/gorilla-llm/Berkeley-Function-Calling-Leaderboard",
+      "config_split": "BFCL_v3_simple (first 200) + BFCL_v3_multiple (first 200), n=400",
+      "version_note": "Evaluated with custom JSON prompt and AST-free structured argument verifier in spacebench_dock/eval_4domain_audit.py (not an official BFCL leaderboard submission)."
+    }
+  },
+  "metrics": {
+    "test_180_pooled_x3": {
+      "value": "246/540 (45.56%, Draws: 78/180=43.33%, 85/180=47.22%, 83/180=46.11%; Base 0/180=0.00%)",
+      "scenario_clustered_ci95": [
+        39.86,
+        51.25
+      ],
+      "cochran_q": {
+        "Q": 0.975,
+        "p": 0.6142
+      },
+      "ffi_replay": "720/720 exact (3,600/3,600 non-cryptographic FNV-1a hashes, 0.0 N*s max error)",
+      "result_files": [
+        "spacebench_dock/results/test180_draw1_custom.report.json",
+        "spacebench_dock/results/test180_draw2_custom.report.json",
+        "spacebench_dock/results/test180_draw3_custom.report.json",
+        "spacebench_dock/results/test180_base_custom.report.json",
+        "spacebench_dock/results/test180_eval_meta.json",
+        "spacebench_dock/results/test180_eval_meta_draw3_and_base.json"
+      ],
+      "hf_archive_prefix": "ThecodebtwHGF/spacebench-evals@b5057a66f3ab81fabd9181e829d3056befd67725:test-180-dagger-r2-100-final/",
+      "command": "python -m spacebench_dock.evaluate_docking --model <MODEL_ID> --split_preset test --seed_count 30 --max_workers 64 --encoding ladder16 --system_instruction concise --history_turns 4 --max_tokens 128 --max_turns 600 --temperature 0.0 --skip_baselines --report_json <OUT>"
+    },
+    "judge_30_unseen": {
+      "value": "14/30 (46.67%) vs Base 0/30 (0.00%), exact McNemar p=0.000122",
+      "ffi_replay": "60/60 exact (300/300 non-cryptographic FNV-1a hashes, 0.0 N*s max error)",
+      "result_files": [
+        "spacebench_dock/results/judge30_dagger_r2_100.report.json",
+        "spacebench_dock/results/judge30_base.report.json",
+        "spacebench_dock/results/gencap_4domain_judge30_eval_meta.json",
+        "spacebench_dock/results/gencap_4domain_canonical_summary.json"
+      ],
+      "hf_archive_prefix": "ThecodebtwHGF/spacebench-evals@b5057a66f3ab81fabd9181e829d3056befd67725:gencap-4domain-and-judge-r2/",
+      "command": "python -m spacebench_dock.evaluate_docking --model <MODEL_ID> --split_preset judge --seed 0 --seed_count 5 --max_workers 64 --encoding ladder16 --system_instruction concise --history_turns 4 --max_tokens 128 --max_turns 600 --temperature 0.0 --skip_baselines --report_json <OUT>"
+    },
+    "dev_60_and_dev_180": {
+      "dev_60_value": "20/60 (33.33%; Base 0/60 x2; fuel exhaustion 34/60=56.67% R1 -> 11/60=18.33% R2; mid-band >=1500 N*s burns 63.76% -> 23.18%)",
+      "dev_180_value": "74/180 (41.11%; nested unseen-120 seeds 2010..2029: 51/120=42.50%; Base not measured on dev-180)",
+      "result_files": [
+        "spacebench_dock/results/dev60_custom.report.json",
+        "spacebench_dock/results/dev180_custom.report.json"
+      ],
+      "command": "python -m spacebench_dock.evaluate_docking --model dagger_r2_100 --split_preset dev --seed_count <10|30> --max_workers 64 --encoding ladder16 --system_instruction concise --history_turns 4 --max_tokens 128 --max_turns 600 --temperature 0.0 --skip_baselines --report_json <OUT>"
+    },
+    "gencap_gsm8k_and_mmlu64_and_chat": {
+      "gsm8k_full_n1319": "Base 1185/1319 (89.84%) -> R2 1181/1319 (89.54%), -0.30 pp, p=0.741 (R1->R2 +10.08 pp, p=6.70e-18)",
+      "gsm8k_unseen_prompt_n200": "Base 186/200 (93.00%) -> R2 181/200 (90.50%), -2.50 pp, p=0.302",
+      "mmlu_64_n500": "Base 306/500 (61.20%) -> R2 296/500 (59.20%), -2.00 pp",
+      "plain_chat_n100": "Base 0/100 leaks, R2 0/100 leaks",
+      "result_files": [
+        "spacebench_dock/results/gencap_summary.json"
+      ],
+      "hf_archive_prefix": "ThecodebtwHGF/spacebench-evals@36c884ad5768b64c4c52a5bf6e0e60b5b18ad6f8:",
+      "command": "python spacebench_dock/eval_general_cap.py --base_url <URL> --model <MODEL_ID> --mmlu_n 500 --gsm8k_n 1319 --gsm8k_unseen_n 200 --gsm8k_max_tokens 512 --chat_n 100 --seed 42 --report_json <OUT>"
+    },
+    "gencap_4domain_ifeval_bfcl_mmlu256": {
+      "ifeval_prompt_strict_n541": "Base 447/541 (82.62%) -> R2 431/541 (79.67%), b/c=41/25, -2.96 pp, exact McNemar p=0.064018",
+      "ifeval_prompt_loose_n541": "Base 466/541 (86.14%) -> R2 444/541 (82.07%), b/c=44/22, -4.07 pp, exact McNemar p=0.009210",
+      "ifeval_inst_strict_n834": "Base 734/834 (88.01%) -> R2 718/834 (86.09%), b/c=53/37, -1.92 pp, p=0.113344 (834 inst nested in 541 prompts)",
+      "ifeval_inst_loose_n834": "Base 753/834 (90.29%) -> R2 733/834 (87.89%), b/c=53/33, -2.40 pp, p=0.039854 (834 inst nested in 541 prompts)",
+      "bfcl_v3_n400": "Base 372/400 (93.00%) -> R2 375/400 (93.75%), b/c=4/7, +0.75 pp, p=0.5488 (400/400 bare JSON; custom prompt/verifier)",
+      "mmlu_256_n500": "Base 327/500 (65.40%) -> R2 317/500 (63.40%), b/c=26/16, -2.00 pp, p=0.1641 (truncations 56 vs 46)",
+      "dock_leaks_4domain_n1541": "0/1541 (IFEval 541 + BFCL 400 + MMLU 500 + Plain Chat 100; GSM8K 1319 additional)",
+      "result_files": [
+        "spacebench_dock/results/gencap_4domain_canonical_summary.json",
+        "spacebench_dock/results/gencap_4domain_judge30_eval_meta.json"
+      ],
+      "hf_raw_files": {
+        "base": {
+          "path": "ThecodebtwHGF/spacebench-evals@b5057a66f3ab81fabd9181e829d3056befd67725:gencap-4domain-and-judge-r2/audit4_Qwen_Qwen3-4B-Instruct-2507.json",
+          "sha256": "e877f8cbeff628a717b2517613f39f369b57558ca8bc25c0e82d3cda2c8da8e6"
+        },
+        "r2": {
+          "path": "ThecodebtwHGF/spacebench-evals@b5057a66f3ab81fabd9181e829d3056befd67725:gencap-4domain-and-judge-r2/audit4_dagger_r2_100.json",
+          "sha256": "b8bd12dda2b26eeec9d67d3a73a3e5412c1aff54231d340ec36e24ff076ea9d5"
+        }
+      },
+      "command": "python spacebench_dock/eval_4domain_audit.py --compare_pair <BASE_JSON> <R2_JSON> --rescore_ifeval"
+    }
+  },
+  "result_files_sha256": {
+    "spacebench_dock/results/dev180_custom.report.json": {
+      "bytes": 97376,
+      "sha256": "e3d3ee27e2d4cc543202bc976cb8444bdcd4f1c7d53bb01e2131da0a8289533f"
+    },
+    "spacebench_dock/results/dev60_custom.report.json": {
+      "bytes": 37055,
+      "sha256": "9c0ca7150da526e73fb505ff53e5a21066f2106e0b5688ee49533f0e7da05e56"
+    },
+    "spacebench_dock/results/gencap_4domain_canonical_summary.json": {
+      "bytes": 17162,
+      "sha256": "7eb78f5010bb70aea09016f35b278cead1dea8f6d1bf6972f027715840301899"
+    },
+    "spacebench_dock/results/gencap_4domain_judge30_eval_meta.json": {
+      "bytes": 1259,
+      "sha256": "030cf99c5778d06d78fce6a0e4775abd7a5f5850d0644afbc051de5e69e62a93"
+    },
+    "spacebench_dock/results/gencap_summary.json": {
+      "bytes": 4117,
+      "sha256": "110aa0c43506817f88ef9e67e9981f0ee2bbbe86fae7534023390d261c0db85a"
+    },
+    "spacebench_dock/results/judge30_base.analysis.json": {
+      "bytes": 9632,
+      "sha256": "0b251f1276143e2ecf8f5683689e5c75a11cd8c9f1aa3187493158629510c52d"
+    },
+    "spacebench_dock/results/judge30_base.report.json": {
+      "bytes": 21481,
+      "sha256": "59648af053020da7cdb706a5dd7e4bbc5a87231782ad14db6d94fe1816bc2483"
+    },
+    "spacebench_dock/results/judge30_dagger_r2_100.analysis.json": {
+      "bytes": 1440,
+      "sha256": "0635df133357d875b8b405bd103ee844e215f639960ead9a9e613d45e8927ae6"
+    },
+    "spacebench_dock/results/judge30_dagger_r2_100.report.json": {
+      "bytes": 21543,
+      "sha256": "21273ef7051f8247eeb06e247075c32f7f69c0b80ccef9a6e7a93fd4dac659fe"
+    },
+    "spacebench_dock/results/test180_base_custom.analysis.json": {
+      "bytes": 11449,
+      "sha256": "e9ceb735716569e89992704050050366d26cb733533bbe5a36efb9c9be384d59"
+    },
+    "spacebench_dock/results/test180_base_custom.report.json": {
+      "bytes": 96824,
+      "sha256": "d1d3351416df55aa94c813d6eb315d321e5982b970d0b12606b2a00127d069e0"
+    },
+    "spacebench_dock/results/test180_draw1_custom.analysis.json": {
+      "bytes": 4449,
+      "sha256": "796f4d82ef4885364b08ea5cc003a9db97ad87600e1db17e1effe8afef9de804"
+    },
+    "spacebench_dock/results/test180_draw1_custom.report.json": {
+      "bytes": 97275,
+      "sha256": "4c472bc1fdd8b820108ae6e6ae51aafd60a7403ad986259199d451bbd94e975c"
+    },
+    "spacebench_dock/results/test180_draw2_custom.analysis.json": {
+      "bytes": 4510,
+      "sha256": "7c6646d5c0ff7cb4ff41898d215200a96a1b2870e3a024c61f78b04c805e1e0e"
+    },
+    "spacebench_dock/results/test180_draw2_custom.report.json": {
+      "bytes": 97127,
+      "sha256": "39191d278e85b9905b014a7409b5a579386a4698807f75e4fc5053f96fc1bd22"
+    },
+    "spacebench_dock/results/test180_draw3_custom.analysis.json": {
+      "bytes": 1524,
+      "sha256": "d8482a4a3ce9ddebd1b08c83d52d819a214df1a72af5787f4971dc9dee4caa7f"
+    },
+    "spacebench_dock/results/test180_draw3_custom.report.json": {
+      "bytes": 97191,
+      "sha256": "a80896d521c2dc9c615e51235a93c54371bc19911ded6218302cb28eaeb48cb9"
+    },
+    "spacebench_dock/results/test180_eval_meta.json": {
+      "bytes": 1225,
+      "sha256": "d5f98305ab57b7b363bba383fd6df6c9bd8b6b90c86d3d6021e9c3b72ea9d4c0"
+    },
+    "spacebench_dock/results/test180_eval_meta_draw3_and_base.json": {
+      "bytes": 1266,
+      "sha256": "cea3bb9963681fb781904983850482bcd19dc74a7901751e827852b8064812b3"
+    }
+  }
+}

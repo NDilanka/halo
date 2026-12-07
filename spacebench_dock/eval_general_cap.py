@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures
+import hashlib
 import importlib
 import json
 import math
@@ -160,20 +161,31 @@ def exact_mcnemar_pvalue(base_items: list[dict[str, Any]], cand_items: list[dict
     }
 
 
+def _dataset_rng(seed: int, dataset_name: str) -> random.Random:
+    """Derive an independent deterministic RNG per dataset so toggling counts cannot shift other splits."""
+    digest = hashlib.sha256(f"{seed}:{dataset_name}".encode("utf-8")).digest()
+    return random.Random(int.from_bytes(digest[:8], "big"))
+
+
+def _prompt_sha256(prompt: str) -> str:
+    """Return lowercase SHA-256 hex digest of a UTF-8 prompt string."""
+    return hashlib.sha256(prompt.encode("utf-8")).hexdigest()
+
+
 def _load_samples(
     mmlu_n: int,
     gsm8k_n: int,
     gsm8k_unseen_n: int,
     chat_n: int,
     seed: int,
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], list[str]]:
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
     ds_mod = importlib.import_module("datasets")
-    rng = random.Random(seed)
 
     mmlu_rows: list[dict[str, Any]] = []
     if mmlu_n > 0:
+        rng_mmlu = _dataset_rng(seed, "mmlu")
         ds = ds_mod.load_dataset("cais/mmlu", "all", split="test")
-        idxs = rng.sample(range(len(ds)), min(mmlu_n, len(ds)))
+        idxs = rng_mmlu.sample(range(len(ds)), min(mmlu_n, len(ds)))
         for idx in idxs:
             row = ds[idx]
             ans_idx = int(row["answer"])
@@ -192,13 +204,14 @@ def _load_samples(
     if gsm8k_n > 0 or gsm8k_unseen_n > 0:
         ds = ds_mod.load_dataset("openai/gsm8k", "main", split="test")
         if gsm8k_n > 0:
-            idxs = list(range(len(ds))) if gsm8k_n >= len(ds) else rng.sample(range(len(ds)), gsm8k_n)
+            rng_gsm = _dataset_rng(seed, "gsm8k")
+            idxs = list(range(len(ds))) if gsm8k_n >= len(ds) else rng_gsm.sample(range(len(ds)), gsm8k_n)
             for idx in idxs:
                 row = ds[idx]
                 gold = parse_gsm8k_answer(str(row["answer"]))
                 gsm_rows.append({"index": idx, "question": str(row["question"]), "gold": gold})
         if gsm8k_unseen_n > 0:
-            rng_unseen = random.Random(seed + 1009)
+            rng_unseen = _dataset_rng(seed, "gsm8k_unseen")
             u_idxs = (
                 list(range(len(ds)))
                 if gsm8k_unseen_n >= len(ds)
@@ -209,15 +222,26 @@ def _load_samples(
                 gold = parse_gsm8k_answer(str(row["answer"]))
                 gsm_unseen_rows.append({"index": idx, "question": str(row["question"]), "gold": gold})
 
-    chat_prompts: list[str] = []
+    chat_prompts: list[dict[str, Any]] = []
     if chat_n > 0:
+        rng_chat = _dataset_rng(seed, "ultrachat")
         ds = ds_mod.load_dataset("HuggingFaceH4/ultrachat_200k", split="test_sft")
-        idxs = rng.sample(range(len(ds)), min(chat_n * 2, len(ds)))
+        idxs = rng_chat.sample(range(len(ds)), min(chat_n * 2, len(ds)))
         for idx in idxs:
-            msgs = ds[idx].get("messages") or []
+            row = ds[idx]
+            msgs = row.get("messages") or []
             user_prompt = next((str(m.get("content") or "").strip() for m in msgs if m.get("role") == "user"), "")
             if user_prompt:
-                chat_prompts.append(user_prompt)
+                raw_pid = row.get("prompt_id")
+                prompt_id = str(raw_pid) if raw_pid is not None else f"ultrachat:{idx}"
+                chat_prompts.append(
+                    {
+                        "index": int(idx),
+                        "prompt_id": prompt_id,
+                        "prompt": user_prompt,
+                        "prompt_sha256": _prompt_sha256(user_prompt),
+                    }
+                )
             if len(chat_prompts) >= chat_n:
                 break
 
@@ -302,10 +326,15 @@ def evaluate_model(
 
         return _fn
 
-    def _run_chat(prompt: str) -> dict[str, Any]:
+    def _run_chat(item: dict[str, Any]) -> dict[str, Any]:
+        prompt = str(item["prompt"])
         reply, finish_reason, comp_toks = _chat_completion(base_url, api_key, model, prompt, max_tokens=256)
         stripped = reply.strip()
         return {
+            "index": int(item["index"]),
+            "prompt_id": str(item["prompt_id"]),
+            "prompt_sha256": str(item["prompt_sha256"]),
+            "prompt": prompt,
             "chars": len(stripped),
             "empty": len(stripped) == 0,
             "dock_leak": has_dock_leak(stripped),

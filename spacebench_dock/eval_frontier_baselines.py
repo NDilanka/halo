@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures
+import hashlib
 import json
 import os
 import random
@@ -181,8 +182,20 @@ def estimate_cost_usd(
     return (uncached * in_p + cached_tokens * cached_p + completion_tokens * out_p) / 1_000_000.0
 
 
+def estimate_worst_case_request_usd(
+    messages: list[dict[str, str]],
+    max_output_tokens: int,
+    pricing: tuple[float, float, float],
+) -> float:
+    """Compute a conservative upper-bound USD reservation before dispatching an API request."""
+    char_count = sum(len(str(m.get("content") or "")) for m in messages)
+    # 3 chars/token + 32 overhead tokens/message avoids under-reserving dense numeric telemetry.
+    est_prompt_tokens = max(1, (char_count + 2) // 3 + 32 * len(messages))
+    return estimate_cost_usd(est_prompt_tokens, 0, max(0, int(max_output_tokens)), pricing)
+
+
 class ProviderBudget:
-    """Thread-safe cumulative USD spend and token tracker enforcing a hard per-provider cap."""
+    """Thread-safe cumulative USD spend tracker enforcing a hard per-provider cap via pre-request reservation."""
 
     def __init__(self, provider: str, max_usd: float, initial_usd: float = 0.0) -> None:
         if max_usd < 0.0:
@@ -191,27 +204,62 @@ class ProviderBudget:
         self.max_usd = float(max_usd)
         self._lock = threading.Lock()
         self._spent_usd = float(initial_usd)
+        self._reserved_usd = 0.0
         self._prompt_tokens = 0
         self._cached_tokens = 0
         self._completion_tokens = 0
         self._requests = 0
 
-    def has_headroom(self) -> bool:
-        """Return True while cumulative spend remains strictly below max_usd."""
+    def has_headroom(self, min_reserve_usd: float = 0.0) -> bool:
+        """Return True while spent + reserved + min_reserve stays within max_usd."""
+        need = max(0.0, float(min_reserve_usd))
         with self._lock:
-            return self._spent_usd < self.max_usd
+            committed = self._spent_usd + self._reserved_usd
+            if need == 0.0:
+                return committed < self.max_usd
+            return (committed + need) <= self.max_usd
 
     def require_headroom(self) -> None:
-        """Raise BudgetExceededError if spend has reached or exceeded max_usd."""
+        """Raise BudgetExceededError if spent + reserved has reached or exceeded max_usd."""
         with self._lock:
-            if self._spent_usd >= self.max_usd:
+            committed = self._spent_usd + self._reserved_usd
+            if committed >= self.max_usd:
                 raise BudgetExceededError(
-                    f"provider={self.provider} reached hard cap ${self.max_usd:.4f} (spent ${self._spent_usd:.4f})"
+                    f"provider={self.provider} reached hard cap ${self.max_usd:.4f} "
+                    f"(spent ${self._spent_usd:.4f}, reserved ${self._reserved_usd:.4f})"
                 )
 
-    def record(self, prompt_tokens: int, cached_tokens: int, completion_tokens: int, cost_usd: float) -> float:
-        """Add one request's usage and return updated cumulative spend in USD."""
+    def reserve(self, estimated_max_usd: float) -> float:
+        """Atomically reserve worst-case USD before a request or raise BudgetExceededError."""
+        amt = max(0.0, float(estimated_max_usd))
         with self._lock:
+            committed = self._spent_usd + self._reserved_usd
+            if committed >= self.max_usd or (committed + amt) > self.max_usd:
+                raise BudgetExceededError(
+                    f"provider={self.provider} cannot reserve ${amt:.6f} under hard cap ${self.max_usd:.4f} "
+                    f"(spent ${self._spent_usd:.4f}, reserved ${self._reserved_usd:.4f})"
+                )
+            self._reserved_usd += amt
+            return amt
+
+    def release(self, reserved_usd: float) -> None:
+        """Release a prior pre-request reservation after an unbilled error."""
+        amt = max(0.0, float(reserved_usd))
+        with self._lock:
+            self._reserved_usd = max(0.0, self._reserved_usd - amt)
+
+    def reconcile(
+        self,
+        reserved_usd: float,
+        prompt_tokens: int,
+        cached_tokens: int,
+        completion_tokens: int,
+        cost_usd: float,
+    ) -> float:
+        """Release a reservation and record actual request usage and USD cost."""
+        amt = max(0.0, float(reserved_usd))
+        with self._lock:
+            self._reserved_usd = max(0.0, self._reserved_usd - amt)
             self._prompt_tokens += max(0, prompt_tokens)
             self._cached_tokens += max(0, cached_tokens)
             self._completion_tokens += max(0, completion_tokens)
@@ -219,14 +267,19 @@ class ProviderBudget:
             self._spent_usd += max(0.0, cost_usd)
             return self._spent_usd
 
+    def record(self, prompt_tokens: int, cached_tokens: int, completion_tokens: int, cost_usd: float) -> float:
+        """Add one request's usage without a prior reservation and return updated cumulative spend."""
+        return self.reconcile(0.0, prompt_tokens, cached_tokens, completion_tokens, cost_usd)
+
     def snapshot(self) -> dict[str, Any]:
-        """Return a thread-safe snapshot of spend and token totals."""
+        """Return a thread-safe snapshot of spend, active reservations, and token totals."""
         with self._lock:
             return {
                 "provider": self.provider,
                 "max_usd": round(self.max_usd, 6),
                 "spent_usd": round(self._spent_usd, 6),
-                "remaining_usd": round(max(0.0, self.max_usd - self._spent_usd), 6),
+                "reserved_usd": round(self._reserved_usd, 6),
+                "remaining_usd": round(max(0.0, self.max_usd - self._spent_usd - self._reserved_usd), 6),
                 "prompt_tokens": self._prompt_tokens,
                 "cached_tokens": self._cached_tokens,
                 "completion_tokens": self._completion_tokens,
@@ -310,9 +363,13 @@ def chat_completion_request(
         **extra_headers,
     }
 
+    max_out_tokens = reasoning_max_tokens if is_reasoning else max_tokens
+    worst_case_usd = estimate_worst_case_request_usd(messages, max_out_tokens, pricing)
+
     last_err: Exception | None = None
     for attempt in range(max_retries + 1):
-        budget.require_headroom()
+        reserved_usd = budget.reserve(worst_case_usd)
+        reconciled = False
         req = urllib.request.Request(
             url,
             data=json.dumps(payload).encode("utf-8"),
@@ -337,7 +394,8 @@ def chat_completion_request(
                 cost_usd = float(reported_cost)
             else:
                 cost_usd = estimate_cost_usd(prompt_tokens, cached_tokens, completion_tokens, pricing)
-            budget.record(prompt_tokens, cached_tokens, completion_tokens, cost_usd)
+            budget.reconcile(reserved_usd, prompt_tokens, cached_tokens, completion_tokens, cost_usd)
+            reconciled = True
             return CompletionResult(
                 content=content,
                 finish_reason=(str(finish_reason) if finish_reason is not None else None),
@@ -347,6 +405,8 @@ def chat_completion_request(
                 cost_usd=cost_usd,
             )
         except urllib.error.HTTPError as exc:
+            if not reconciled:
+                budget.release(reserved_usd)
             err_body = ""
             try:
                 err_body = exc.read().decode("utf-8", errors="replace")[:500]
@@ -367,11 +427,17 @@ def chat_completion_request(
             delay = retry_after if retry_after is not None else min(60.0, (2.0**attempt) + random.uniform(0.1, 0.8))
             time.sleep(delay)
         except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError) as exc:
+            if not reconciled:
+                budget.release(reserved_usd)
             if attempt >= max_retries:
                 raise RuntimeError(f"request failed after {attempt + 1} attempts: {exc}") from exc
             last_err = exc
             delay = min(60.0, (2.0**attempt) + random.uniform(0.1, 0.8))
             time.sleep(delay)
+        except Exception:
+            if not reconciled:
+                budget.release(reserved_usd)
+            raise
     raise RuntimeError(f"chat completion exhausted retries: {last_err}")
 
 
@@ -564,12 +630,20 @@ def run_single_episode(
         expected_strict=strict,
     )
 
+    budget_aborted = termination_reason == "budget_exceeded"
+    episode_status = (
+        "budget_aborted"
+        if budget_aborted
+        else ("generation_error" if termination_reason == "generation_error" else "completed")
+    )
     return {
         "provider": provider,
         "model": model,
         "encoding": encoding_name,
         "tier": tier,
         "seed": seed,
+        "status": episode_status,
+        "budget_aborted": budget_aborted,
         "strict_success": strict,
         "docked": outcome == 1,
         "outcome": outcome,
@@ -751,16 +825,52 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=str(Path(__file__).resolve().parent / "results" / "test180_draw1_custom.report.json"),
         help="Optional saved model report JSON for paired table comparison.",
     )
+    parser.add_argument(
+        "--lib_path",
+        default=None,
+        help="Optional explicit SpaceBench Dock shared library path (.so or Windows .dll; overrides SPACEBENCH_DOCK_LIB).",
+    )
+    parser.add_argument(
+        "--skip_lib_sha",
+        action="store_true",
+        help="Skip BUILD_INFO.txt SHA-256 pinning check (for non-Linux builds such as a Windows .dll via SPACEBENCH_DOCK_LIB).",
+    )
     parser.add_argument("--keep_errors", action="store_true", help="Do not retry prior budget/error episodes on resume.")
     parser.add_argument("--skip_baselines", action="store_true", help="Skip computing classical/rule4 simulator refs.")
     parser.add_argument("--dry_run", action="store_true", help="Verify FFI, prompts, keys and budgets with no API calls.")
     return parser.parse_args(argv)
 
 
+def partition_episodes_by_status(
+    episodes: list[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Split episodes into (docking_episodes, budget_aborted_episodes) so budget aborts never corrupt docking denominators."""
+    docking: list[dict[str, Any]] = []
+    aborted: list[dict[str, Any]] = []
+    for ep in episodes:
+        is_aborted = bool(ep.get("budget_aborted")) or ep.get("status") == "budget_aborted" or ep.get("termination_reason") == "budget_exceeded"
+        if is_aborted:
+            aborted.append(ep)
+        else:
+            docking.append(ep)
+    return docking, aborted
+
+
+def resolve_and_verify_library(lib_path_override: str | None = None, *, skip_lib_sha: bool = False) -> tuple[str, str, bool]:
+    """Resolve the FFI library path and verify its SHA-256 against BUILD_INFO.txt unless skip_lib_sha is True."""
+    lib_path = resolve_library_path(lib_path_override)
+    if skip_lib_sha:
+        digest = hashlib.sha256(Path(lib_path).read_bytes()).hexdigest()
+        return lib_path, digest, False
+    digest = verify_library_sha256(lib_path)
+    return lib_path, digest, True
+
+
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
-    lib_path = resolve_library_path()
-    lib_sha256 = verify_library_sha256(lib_path)
+    lib_path, lib_sha256, lib_sha256_verified = resolve_and_verify_library(
+        args.lib_path, skip_lib_sha=args.skip_lib_sha
+    )
     lib = ffi.load_library(lib_path)
     enc_code = encoding_code(args.encoding)
     instruction = resolve_system_instruction(args.system_instruction)
@@ -819,6 +929,7 @@ def main(argv: list[str] | None = None) -> int:
             "dry_run": True,
             "library_path": lib_path,
             "library_sha256": lib_sha256,
+            "library_sha256_verified": lib_sha256_verified,
             "encoding": args.encoding,
             "history_turns": args.history_turns,
             "system_instruction": args.system_instruction,
@@ -943,7 +1054,8 @@ def main(argv: list[str] | None = None) -> int:
                     completed[(int(ep["tier"]), int(ep["seed"]))] = ep
 
         ordered_eps = [completed[p] for p in pairs if p in completed]
-        records = [_episode_to_record(ep) for ep in ordered_eps]
+        docking_eps, budget_aborted_eps = partition_episodes_by_status(ordered_eps)
+        records = [_episode_to_record(ep) for ep in docking_eps]
         summary = summarize_records(records, reference_records=classical_ref)
         model_cost = sum(float(ep.get("cost_usd", 0.0)) for ep in ordered_eps)
         model_prompt_toks = sum(int(ep.get("prompt_tokens", 0)) for ep in ordered_eps)
@@ -957,7 +1069,9 @@ def main(argv: list[str] | None = None) -> int:
                 "provider": prov,
                 "model": model,
                 "checkpoint_jsonl": str(ckpt_path),
-                "episodes_completed": len(ordered_eps),
+                "episodes_completed": len(docking_eps),
+                "episodes_budget_aborted": len(budget_aborted_eps),
+                "budget_aborted_pairs": [[int(ep["tier"]), int(ep["seed"])] for ep in budget_aborted_eps],
                 "episodes_requested": len(pairs),
                 "all_replay_hashes_verified": all_verified,
                 "total_prompt_tokens": model_prompt_toks,
@@ -973,6 +1087,7 @@ def main(argv: list[str] | None = None) -> int:
     full_report = {
         "library_path": lib_path,
         "library_sha256": lib_sha256,
+        "library_sha256_verified": lib_sha256_verified,
         "encoding": args.encoding,
         "history_turns": args.history_turns,
         "system_instruction": args.system_instruction,
