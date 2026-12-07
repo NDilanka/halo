@@ -61,7 +61,10 @@ DEFAULT_PROVIDER_CAPS_USD: dict[str, float] = {
     "openai": 40.0,
     "mistral": 25.0,
     "openrouter": 10.0,
+    "custom": 25.0,
 }
+
+_AUTO_PROVIDERS = ("openai", "mistral", "openrouter")
 
 PROVIDER_SPECS: dict[str, dict[str, Any]] = {
     "openai": {
@@ -85,11 +88,20 @@ PROVIDER_SPECS: dict[str, dict[str, Any]] = {
             "X-Title": "SpaceBench-Dock-Frontier-Baseline",
         },
     },
+    "custom": {
+        "base_url": "",
+        "api_key_env": "CUSTOM_API_KEY",
+        "default_models": [],
+        "extra_headers": {},
+    },
 }
 
 # Conservative USD per 1M tokens: (input_per_1m, cached_input_per_1m, output_per_1m).
 # Used when the API response does not report exact usage.cost (OpenRouter returns usage.cost directly).
 MODEL_PRICING_PER_1M: dict[str, tuple[float, float, float]] = {
+    "gpt-6.2-sol": (2.00, 0.10, 10.00),
+    "gpt-6.1-terra": (1.00, 0.05, 5.00),
+    "gpt-6-luna": (0.10, 0.01, 0.50),
     "gpt-4o": (2.50, 1.25, 10.00),
     "gpt-4o-mini": (0.15, 0.075, 0.60),
     "gpt-4.1": (2.00, 0.50, 8.00),
@@ -99,15 +111,19 @@ MODEL_PRICING_PER_1M: dict[str, tuple[float, float, float]] = {
     "o4-mini": (1.10, 0.275, 4.40),
     "o3": (2.00, 0.50, 8.00),
     "o3-mini": (1.10, 0.55, 4.40),
-    "mistral-large-latest": (2.00, 2.00, 6.00),
+    "mistral-large-4": (0.70, 0.07, 2.10),
+    "mistral-large-latest": (0.70, 0.07, 2.10),
     "mistral-medium-latest": (0.40, 0.40, 2.00),
     "mistral-small-latest": (0.10, 0.10, 0.30),
     "ministral-8b-latest": (0.10, 0.10, 0.10),
+    "anthropic/claude-haiku-5.5": (0.10, 0.01, 0.50),
     "anthropic/claude-sonnet-4": (3.00, 0.30, 15.00),
     "anthropic/claude-3.7-sonnet": (3.00, 0.30, 15.00),
     "anthropic/claude-3.5-sonnet": (3.00, 0.30, 15.00),
     "google/gemini-2.5-pro": (1.25, 0.3125, 10.00),
     "google/gemini-2.5-flash": (0.30, 0.075, 2.50),
+    "qwen/qwen4-35b-a3b": (0.06, 0.006, 0.36),
+    "deepseek/deepseek-v4.1-flash-1017": (0.02, 0.002, 0.20),
     "deepseek/deepseek-r1": (0.55, 0.14, 2.19),
     "deepseek/deepseek-chat": (0.27, 0.07, 1.10),
     "openai/gpt-4o": (2.50, 1.25, 10.00),
@@ -115,7 +131,13 @@ MODEL_PRICING_PER_1M: dict[str, tuple[float, float, float]] = {
 }
 FALLBACK_PRICING_PER_1M: tuple[float, float, float] = (5.00, 5.00, 15.00)
 
-_OPENAI_REASONING_PREFIXES = ("o1", "o3", "o4", "gpt-5")
+_OPENAI_REASONING_PREFIXES = ("o1", "o3", "o4", "gpt-5", "gpt-6")
+_MISTRAL_REASONING_PREFIXES = (
+    "mistral-large-4",
+    "mistral-large-latest",
+    "mistral-medium-3.5",
+    "mistral-small-2603",
+)
 _RETRYABLE_HTTP_CODES = frozenset({408, 409, 429, 500, 502, 503, 504})
 _SAFE_SLUG_RE = re.compile(r"[^A-Za-z0-9._-]+")
 
@@ -141,12 +163,72 @@ def sanitize_slug(value: str) -> str:
     return _SAFE_SLUG_RE.sub("_", value.strip()).strip("_") or "model"
 
 
+def _matches_model_prefix(model: str, prefixes: tuple[str, ...]) -> bool:
+    lower = model.strip().lower()
+    return any(lower == p or lower.startswith(p + "-") or lower.startswith(p + ".") for p in prefixes)
+
+
 def is_openai_reasoning_model(provider: str, model: str) -> bool:
-    """Return True for OpenAI reasoning models that use max_completion_tokens and disallow temperature=0."""
+    """Return True for OpenAI reasoning models that use max_completion_tokens and omit temperature."""
     if provider != "openai":
         return False
-    lower = model.lower()
-    return any(lower == p or lower.startswith(p + "-") for p in _OPENAI_REASONING_PREFIXES)
+    return _matches_model_prefix(model, _OPENAI_REASONING_PREFIXES)
+
+
+def is_mistral_reasoning_model(provider: str, model: str) -> bool:
+    """Return True for Mistral reasoning models that support reasoning_effort and larger output caps."""
+    if provider != "mistral":
+        return False
+    return _matches_model_prefix(model, _MISTRAL_REASONING_PREFIXES)
+
+
+def build_chat_completion_payload(
+    *,
+    provider: str,
+    model: str,
+    messages: list[dict[str, str]],
+    temperature: float,
+    max_tokens: int,
+    reasoning_max_tokens: int,
+    reasoning_effort: str | None,
+) -> tuple[dict[str, Any], int]:
+    """Build Chat Completions JSON payload and return (payload, effective_max_output_tokens)."""
+    payload: dict[str, Any] = {
+        "model": model,
+        "messages": messages,
+    }
+    if is_openai_reasoning_model(provider, model):
+        payload["max_completion_tokens"] = reasoning_max_tokens
+        if reasoning_effort:
+            payload["reasoning_effort"] = reasoning_effort
+        return payload, reasoning_max_tokens
+    if is_mistral_reasoning_model(provider, model):
+        payload["temperature"] = temperature
+        payload["max_tokens"] = reasoning_max_tokens
+        if reasoning_effort:
+            payload["reasoning_effort"] = reasoning_effort
+        return payload, reasoning_max_tokens
+    payload["temperature"] = temperature
+    effective_max = reasoning_max_tokens if (provider == "custom" and reasoning_effort) else max_tokens
+    payload["max_tokens"] = effective_max
+    if provider == "custom" and reasoning_effort:
+        payload["reasoning_effort"] = reasoning_effort
+    if provider == "openrouter":
+        payload["usage"] = {"include": True}
+    return payload, effective_max
+
+
+def sanitize_error_text(text: str, *, base_url: str = "", redact_base_url: bool = False) -> str:
+    """Redact custom endpoint URLs from error strings when redact_base_url is enabled."""
+    if not redact_base_url or not base_url:
+        return text
+    cleaned = base_url.rstrip("/")
+    out = text.replace(cleaned, "<redacted-base-url>")
+    if "://" in cleaned:
+        host_part = cleaned.split("://", 1)[1].split("/", 1)[0]
+        if host_part:
+            out = out.replace(host_part, "<redacted-host>")
+    return out
 
 
 def resolve_pricing(
@@ -162,8 +244,9 @@ def resolve_pricing(
     if key in MODEL_PRICING_PER_1M:
         base = MODEL_PRICING_PER_1M[key]
     else:
-        matched = next((v for k, v in MODEL_PRICING_PER_1M.items() if key.startswith(k + "-")), None)
-        base = matched if matched is not None else FALLBACK_PRICING_PER_1M
+        matched_keys = [k for k in MODEL_PRICING_PER_1M if key.startswith(k + "-") or key.startswith(k + ".")]
+        best = max(matched_keys, key=len) if matched_keys else None
+        base = MODEL_PRICING_PER_1M[best] if best is not None else FALLBACK_PRICING_PER_1M
     in_p = price_in_override if price_in_override is not None else base[0]
     cached_p = min(in_p, base[1]) if price_in_override is not None else base[1]
     out_p = price_out_override if price_out_override is not None else base[2]
@@ -295,6 +378,7 @@ def _extract_cached_tokens(usage: dict[str, Any]) -> int:
 
 
 def _extract_message_content(choice: dict[str, Any]) -> str:
+    """Extract only final text content from a Chat Completions choice, ignoring thinking/reasoning blocks."""
     msg = choice.get("message") or {}
     content = msg.get("content")
     if isinstance(content, str):
@@ -302,12 +386,24 @@ def _extract_message_content(choice: dict[str, Any]) -> str:
     if isinstance(content, list):
         parts: list[str] = []
         for item in content:
-            if isinstance(item, dict) and item.get("type") == "text":
-                parts.append(str(item.get("text") or ""))
+            if isinstance(item, dict):
+                if item.get("type") == "text" and isinstance(item.get("text"), str):
+                    parts.append(item["text"])
             elif isinstance(item, str):
                 parts.append(item)
         return "".join(parts)
     return ""
+
+
+def _append_recovery_nudge(messages: list[dict[str, str]], assistant_content: str, nudge_content: str) -> None:
+    """Record a cutoff/empty-turn recovery nudge without inserting empty assistant turns or consecutive user turns."""
+    if assistant_content.strip():
+        messages.append({"role": "assistant", "content": assistant_content})
+        messages.append({"role": "user", "content": nudge_content})
+    elif messages and messages[-1].get("role") == "user":
+        messages[-1] = {"role": "user", "content": nudge_content}
+    else:
+        messages.append({"role": "user", "content": nudge_content})
 
 
 def _parse_retry_after(headers: Any) -> float | None:
@@ -338,24 +434,21 @@ def chat_completion_request(
     pricing: tuple[float, float, float],
     extra_headers: dict[str, str],
     budget: ProviderBudget,
+    redact_base_url: bool = False,
 ) -> CompletionResult:
     """Send one OpenAI-compatible Chat Completions request with retries, backoff and budget gating."""
     budget.require_headroom()
     url = base_url.rstrip("/") + "/chat/completions"
-    is_reasoning = is_openai_reasoning_model(provider, model)
-    payload: dict[str, Any] = {
-        "model": model,
-        "messages": messages,
-    }
-    if is_reasoning:
-        payload["max_completion_tokens"] = reasoning_max_tokens
-        if reasoning_effort:
-            payload["reasoning_effort"] = reasoning_effort
-    else:
-        payload["temperature"] = temperature
-        payload["max_tokens"] = max_tokens
-        if provider == "openrouter":
-            payload["usage"] = {"include": True}
+    display_url = "<redacted-base-url>/chat/completions" if redact_base_url else url
+    payload, max_out_tokens = build_chat_completion_payload(
+        provider=provider,
+        model=model,
+        messages=messages,
+        temperature=temperature,
+        max_tokens=max_tokens,
+        reasoning_max_tokens=reasoning_max_tokens,
+        reasoning_effort=reasoning_effort,
+    )
 
     headers = {
         "Content-Type": "application/json",
@@ -363,7 +456,6 @@ def chat_completion_request(
         **extra_headers,
     }
 
-    max_out_tokens = reasoning_max_tokens if is_reasoning else max_tokens
     worst_case_usd = estimate_worst_case_request_usd(messages, max_out_tokens, pricing)
 
     last_err: Exception | None = None
@@ -412,7 +504,7 @@ def chat_completion_request(
                 err_body = exc.read().decode("utf-8", errors="replace")[:500]
             except OSError:
                 err_body = ""
-            # Handle OpenAI models that reject max_tokens or temperature=0 by adapting once.
+            # Handle models that reject max_tokens, temperature=0, or reasoning_effort by adapting once.
             if exc.code == 400 and "max_completion_tokens" in err_body and "max_tokens" in payload:
                 payload["max_completion_tokens"] = payload.pop("max_tokens")
                 payload.pop("temperature", None)
@@ -420,18 +512,23 @@ def chat_completion_request(
             if exc.code == 400 and "temperature" in err_body and "temperature" in payload:
                 payload.pop("temperature", None)
                 continue
+            if exc.code == 400 and "reasoning_effort" in err_body and "reasoning_effort" in payload:
+                payload.pop("reasoning_effort", None)
+                continue
+            safe_err = sanitize_error_text(err_body, base_url=base_url, redact_base_url=redact_base_url)
             if exc.code not in _RETRYABLE_HTTP_CODES or attempt >= max_retries:
-                raise RuntimeError(f"HTTP {exc.code} from {url}: {err_body}") from exc
-            last_err = RuntimeError(f"HTTP {exc.code}: {err_body}")
+                raise RuntimeError(f"HTTP {exc.code} from {display_url}: {safe_err}") from exc
+            last_err = RuntimeError(f"HTTP {exc.code}: {safe_err}")
             retry_after = _parse_retry_after(exc.headers)
             delay = retry_after if retry_after is not None else min(60.0, (2.0**attempt) + random.uniform(0.1, 0.8))
             time.sleep(delay)
         except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError) as exc:
             if not reconciled:
                 budget.release(reserved_usd)
+            safe_exc = sanitize_error_text(str(exc), base_url=base_url, redact_base_url=redact_base_url)
             if attempt >= max_retries:
-                raise RuntimeError(f"request failed after {attempt + 1} attempts: {exc}") from exc
-            last_err = exc
+                raise RuntimeError(f"request failed after {attempt + 1} attempts: {safe_exc}") from exc
+            last_err = RuntimeError(safe_exc)
             delay = min(60.0, (2.0**attempt) + random.uniform(0.1, 0.8))
             time.sleep(delay)
         except Exception:
@@ -511,6 +608,7 @@ def run_single_episode(
     pricing: tuple[float, float, float],
     extra_headers: dict[str, str],
     budget: ProviderBudget,
+    redact_base_url: bool = False,
 ) -> dict[str, Any]:
     """Fly one closed-loop episode against the frozen Rust FFI and verify all 5 canonical hashes."""
     t0 = time.monotonic()
@@ -552,14 +650,15 @@ def run_single_episode(
                     pricing=pricing,
                     extra_headers=extra_headers,
                     budget=budget,
+                    redact_base_url=redact_base_url,
                 )
             except BudgetExceededError as exc:
                 termination_reason = "budget_exceeded"
-                generation_error = str(exc)
+                generation_error = sanitize_error_text(str(exc), base_url=base_url, redact_base_url=redact_base_url)
                 break
             except Exception as exc:
                 termination_reason = "generation_error"
-                generation_error = str(exc)
+                generation_error = sanitize_error_text(str(exc), base_url=base_url, redact_base_url=redact_base_url)
                 break
 
             completions += 1
@@ -567,14 +666,13 @@ def run_single_episode(
             cached_tokens += res.cached_tokens
             completion_tokens += res.completion_tokens
             cost_usd += res.cost_usd
-            messages.append({"role": "assistant", "content": res.content})
 
             if res.finish_reason in ENGINE_CUT_FINISH_REASONS:
                 length_cutoff_turns += 1
                 if length_cutoff_turns > max_length_cutoff_recoveries:
                     termination_reason = "length_cutoff_limit"
                     break
-                messages.append({"role": "user", "content": f"{LENGTH_CUTOFF_NUDGE}\n{flight.display()}"})
+                _append_recovery_nudge(messages, res.content, f"{LENGTH_CUTOFF_NUDGE}\n{flight.display()}")
                 continue
 
             action_text = res.content.strip()
@@ -583,8 +681,10 @@ def run_single_episode(
                 if empty_turns > max_length_cutoff_recoveries:
                     termination_reason = "empty_turn_limit"
                     break
-                messages.append({"role": "user", "content": f"{EMPTY_TURN_NUDGE}\n{flight.display()}"})
+                _append_recovery_nudge(messages, res.content, f"{EMPTY_TURN_NUDGE}\n{flight.display()}")
                 continue
+
+            messages.append({"role": "assistant", "content": res.content})
 
             try:
                 turn = flight.step(action_text, encoding=enc_code)
@@ -757,12 +857,14 @@ def resolve_targets(args: argparse.Namespace) -> list[tuple[str, str]]:
             if args.models
             else list(PROVIDER_SPECS[prov]["default_models"])
         )
+        if prov == "custom" and not models:
+            raise ValueError("--provider custom requires --models <model_id,...>")
         return [(prov, m) for m in models]
 
     if args.providers.strip().lower() == "auto":
-        providers = [p for p, spec in PROVIDER_SPECS.items() if os.environ.get(spec["api_key_env"])]
+        providers = [p for p in _AUTO_PROVIDERS if os.environ.get(PROVIDER_SPECS[p]["api_key_env"])]
         if args.dry_run and not providers:
-            providers = list(PROVIDER_SPECS)
+            providers = list(_AUTO_PROVIDERS)
     else:
         providers = [p.strip().lower() for p in args.providers.split(",") if p.strip()]
         for p in providers:
@@ -794,10 +896,15 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default="auto",
         help="Comma-separated providers (openai,mistral,openrouter) or 'auto' (all with API keys set).",
     )
-    parser.add_argument("--provider", default=None, help="Single provider override (openai, mistral, openrouter).")
+    parser.add_argument("--provider", default=None, help="Single provider override (openai, mistral, openrouter, custom).")
     parser.add_argument("--models", default=None, help="Comma-separated model IDs (for single-provider runs).")
-    parser.add_argument("--base_url", default=None, help="Custom OpenAI-compatible base URL override.")
+    parser.add_argument("--base_url", default=None, help="Custom OpenAI-compatible base URL override (required for --provider custom).")
     parser.add_argument("--api_key_env", default=None, help="Custom env var name holding the API key.")
+    parser.add_argument(
+        "--redact_base_url",
+        action="store_true",
+        help="Redact custom endpoint base URLs from error strings and saved summaries (for embargoed endpoints).",
+    )
     parser.add_argument("--tiers", default="all", help="Comma-separated tiers (1..6) or 'all'.")
     parser.add_argument("--seed_start", type=int, default=DEFAULT_SEED_START, help="First held-out test seed.")
     parser.add_argument("--seed_count", type=int, default=DEFAULT_SEED_COUNT, help="Number of seeds per tier.")
@@ -814,6 +921,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--max_usd_openai", type=float, default=DEFAULT_PROVIDER_CAPS_USD["openai"])
     parser.add_argument("--max_usd_mistral", type=float, default=DEFAULT_PROVIDER_CAPS_USD["mistral"])
     parser.add_argument("--max_usd_openrouter", type=float, default=DEFAULT_PROVIDER_CAPS_USD["openrouter"])
+    parser.add_argument("--max_usd_custom", type=float, default=DEFAULT_PROVIDER_CAPS_USD["custom"])
     parser.add_argument("--price_in_per_1m", type=float, default=None, help="Optional input USD/1M override.")
     parser.add_argument("--price_out_per_1m", type=float, default=None, help="Optional output USD/1M override.")
     parser.add_argument("--max_workers", type=int, default=4, help="Concurrent episodes per model.")
@@ -884,12 +992,16 @@ def main(argv: list[str] | None = None) -> int:
         "openai": args.max_usd_openai,
         "mistral": args.max_usd_mistral,
         "openrouter": args.max_usd_openrouter,
+        "custom": args.max_usd_custom,
     }
     targets = resolve_targets(args)
+    if any(prov == "custom" for prov, _ in targets) and not args.base_url:
+        raise SystemExit("--provider custom requires --base_url <https://.../v1>.")
 
     key_status = {
         prov: bool(os.environ.get(args.api_key_env or spec["api_key_env"]))
         for prov, spec in PROVIDER_SPECS.items()
+        if prov in _AUTO_PROVIDERS or any(p == prov for p, _ in targets)
     }
 
     if args.dry_run:
@@ -998,6 +1110,8 @@ def main(argv: list[str] | None = None) -> int:
         if not api_key:
             raise SystemExit(f"Missing required environment variable {key_env} for provider {prov!r}.")
         base_url = (args.base_url or spec["base_url"]).rstrip("/")
+        if not base_url:
+            raise SystemExit(f"Missing --base_url for provider {prov!r}.")
         pricing = resolve_pricing(
             model,
             price_in_override=args.price_in_per_1m,
@@ -1037,6 +1151,7 @@ def main(argv: list[str] | None = None) -> int:
                 pricing=pricing,
                 extra_headers=spec["extra_headers"],
                 budget=budget,
+                redact_base_url=args.redact_base_url,
             )
             with write_lock:
                 with open(ckpt_path, "a", encoding="utf-8") as fh:
@@ -1098,7 +1213,11 @@ def main(argv: list[str] | None = None) -> int:
         "tiers": tiers,
         "seed_start": args.seed_start,
         "seed_count": args.seed_count,
-        "provider_budgets": {p: b.snapshot() for p, b in budgets.items()},
+        "provider_budgets": {
+            p: b.snapshot()
+            for p, b in budgets.items()
+            if p in _AUTO_PROVIDERS or any(t[0] == p for t in targets)
+        },
         "models": model_reports,
         "summary_table": table,
     }
