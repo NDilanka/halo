@@ -812,6 +812,12 @@ def client_script(
     gencap_gsm8k_unseen_n: int = 0,
     gencap_chat_n: int = 100,
     gencap_threads: int = 32,
+    audit_4domain_models: list[str] | None = None,
+    audit_ifeval_n: int = 541,
+    audit_bfcl_simple_n: int = 200,
+    audit_bfcl_multiple_n: int = 200,
+    audit_mmlu_n: int = 500,
+    audit_mmlu_max_tokens: int = 256,
     self_distill_base: bool = False,
     self_distill_gsm8k_n: int = 1800,
     self_distill_chat_n: int = 600,
@@ -871,6 +877,17 @@ def client_script(
             f"--report_json {shlex.quote(g_out)} || g_rc=$?",
             publish_cmd,
             'if [ "$g_rc" -ne 0 ]; then failed=1; fi',
+        ]
+    for a_model in audit_4domain_models or []:
+        a_out = f"{run_dir}/audit4_{_safe_slug(a_model)}.json"
+        gencap_block += [
+            f'a_rc=0; python -m spacebench_dock.eval_4domain_audit --base_url "$BASE_URL" '
+            f"--model {shlex.quote(a_model)} --ifeval_n {int(audit_ifeval_n)} "
+            f"--bfcl_simple_n {int(audit_bfcl_simple_n)} --bfcl_multiple_n {int(audit_bfcl_multiple_n)} "
+            f"--mmlu_n {int(audit_mmlu_n)} --mmlu_max_tokens {int(audit_mmlu_max_tokens)} "
+            f"--threads {int(gencap_threads)} --report_json {shlex.quote(a_out)} || a_rc=$?",
+            publish_cmd,
+            'if [ "$a_rc" -ne 0 ]; then failed=1; fi',
         ]
     if gencap_before_docking and gencap_block:
         lines += gencap_block
@@ -1060,6 +1077,12 @@ def client_spec(
         gencap_gsm8k_unseen_n=int(getattr(args, "gencap_gsm8k_unseen_n", 0)),
         gencap_chat_n=int(getattr(args, "gencap_chat_n", 100)),
         gencap_threads=int(getattr(args, "gencap_threads", 32)),
+        audit_4domain_models=getattr(args, "audit_4domain_models", None),
+        audit_ifeval_n=int(getattr(args, "audit_ifeval_n", 541)),
+        audit_bfcl_simple_n=int(getattr(args, "audit_bfcl_simple_n", 200)),
+        audit_bfcl_multiple_n=int(getattr(args, "audit_bfcl_multiple_n", 200)),
+        audit_mmlu_n=int(getattr(args, "audit_mmlu_n", 500)),
+        audit_mmlu_max_tokens=int(getattr(args, "audit_mmlu_max_tokens", 256)),
         self_distill_base=bool(getattr(args, "self_distill_base", False)),
         self_distill_gsm8k_n=int(getattr(args, "self_distill_gsm8k_n", 1800)),
         self_distill_chat_n=int(getattr(args, "self_distill_chat_n", 600)),
@@ -1567,8 +1590,19 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Number of GSM8K items evaluated under the unseen prompt wording (default: 0).",
     )
     evaluate.add_argument("--gencap_chat_n", type=int, default=100, help="Number of Plain Chat items (default: 100).")
-    evaluate.add_argument("--gencap_threads", type=int, default=32, help="Concurrency for eval_general_cap.")
-    evaluate.add_argument("--gencap_before_docking", action="store_true", help="Run eval_general_cap before docking arms.")
+    evaluate.add_argument("--gencap_threads", type=int, default=32, help="Concurrency for eval_general_cap / eval_4domain_audit.")
+    evaluate.add_argument("--gencap_before_docking", action="store_true", help="Run eval_general_cap / eval_4domain_audit before docking arms.")
+    evaluate.add_argument(
+        "--audit_4domain_models",
+        nargs="+",
+        default=None,
+        help="Run eval_4domain_audit (IFEval, BFCL v3, MMLU-256) for each listed model/adapter.",
+    )
+    evaluate.add_argument("--audit_ifeval_n", type=int, default=541)
+    evaluate.add_argument("--audit_bfcl_simple_n", type=int, default=200)
+    evaluate.add_argument("--audit_bfcl_multiple_n", type=int, default=200)
+    evaluate.add_argument("--audit_mmlu_n", type=int, default=500)
+    evaluate.add_argument("--audit_mmlu_max_tokens", type=int, default=256)
     evaluate.add_argument("--self_distill_base", action="store_true", help="Run generate_self_distill on --model first.")
     evaluate.add_argument("--self_distill_gsm8k_n", type=int, default=1800)
     evaluate.add_argument("--self_distill_chat_n", type=int, default=600)
