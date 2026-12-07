@@ -133,6 +133,17 @@
         }
       },
       "command": "python spacebench_dock/eval_4domain_audit.py --compare_pair <BASE_JSON> <R2_JSON> --rescore_ifeval"
+    },
+    "frontier_baselines_36_zero_shot": {
+      "slice": "seeds 3000..3005 x T1..T6 (36 flights; 83 replay-verified completed frontier flights across 6 models)",
+      "dagger_r2_100_draws_1_2_3": "16/36 (44.4%), 13/36 (36.1%), 13/36 (36.1%); hard tiers T3-T6: 7/24, 3/24, 5/24",
+      "openai_gpt_6_2_sol_36": "10/36 (27.8%; T1 5/6, T2 5/6, T3-T6 0/24; R2 beats 7-0 p=0.0156, 3-0, 5-0 on T3-T6; $11.68 completed / $12.77 total)",
+      "openrouter_qwen4_35b_a3b_36": "0/36 (0.0%; 99.61% valid; $1.66; R2 beats 16-0 p=0.000031, 13-0, 13-0)",
+      "gated_pilots_aborts_excluded": "mistral-large-4 1/5 (20.0%), anthropic/claude-haiku-5.5 0/3, anthropic/claude-opus-5.5 0/1 ($1.82, 3 holds -> contact fail), openai:gpt-4.1 0/2",
+      "result_files": [
+        "spacebench_dock/results/frontier_baselines_36_summary.json"
+      ],
+      "command": "python spacebench_dock/eval_frontier_baselines.py --provider <openai|mistral|openrouter> --models <MODEL> --seed_start 3000 --seed_count 6 --max_workers 4"
     }
   },
   "result_files_sha256": {
@@ -143,6 +154,10 @@
     "spacebench_dock/results/dev60_custom.report.json": {
       "bytes": 37055,
       "sha256": "9c0ca7150da526e73fb505ff53e5a21066f2106e0b5688ee49533f0e7da05e56"
+    },
+    "spacebench_dock/results/frontier_baselines_36_summary.json": {
+      "bytes": 8326,
+      "sha256": "e4baa01722635fd9abbe66b073a8bce3d76b2e6b41ac16b1057e4faf409042f5"
     },
     "spacebench_dock/results/gencap_4domain_canonical_summary.json": {
       "bytes": 17162,

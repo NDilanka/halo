@@ -1,0 +1,202 @@
+{
+  "schema_version": 1,
+  "date_utc": "2026-12-07",
+  "benchmark": "SpaceBench Dock v1",
+  "ffi_source_commit": "3a64b68eb08573f443677389789ae2c883820f89",
+  "ffi_library_sha256": "5537cda507f5003ab6449654174c75d1056862bdb7974a4057f0c94c5f097acd",
+  "harness": "spacebench_dock/eval_frontier_baselines.py",
+  "harness_commit": "aaf70f56a694eaa53e1ce7e0fc856ecb7f037b2c",
+  "contract": {
+    "encoding": "ladder16",
+    "system_instruction": "concise",
+    "history_turns": 4,
+    "max_turns": 600,
+    "slice_tiers": [1, 2, 3, 4, 5, 6],
+    "slice_seeds": [3000, 3001, 3002, 3003, 3004, 3005],
+    "slice_flights": 36,
+    "denominator_rule": "budget_exceeded and generation_error episodes are excluded from docking denominators; all completed flights replay-verified against frozen FFI."
+  },
+  "reference_local_models_on_exact_36_slice": {
+    "dagger_r2_100_draw1": {
+      "completed": 36,
+      "strict_docked": 16,
+      "strict_rate_pct": 44.44,
+      "per_tier": {"T1": "5/6", "T2": "4/6", "T3": "3/6", "T4": "0/6", "T5": "0/6", "T6": "4/6"},
+      "hard_tiers_t3_t6": "7/24",
+      "hard_tiers_rate_pct": 29.17,
+      "replay_verified": "36/36",
+      "source_report": "spacebench_dock/results/test180_draw1_custom.report.json"
+    },
+    "dagger_r2_100_draw2": {
+      "completed": 36,
+      "strict_docked": 13,
+      "strict_rate_pct": 36.11,
+      "per_tier": {"T1": "6/6", "T2": "4/6", "T3": "2/6", "T4": "0/6", "T5": "0/6", "T6": "1/6"},
+      "hard_tiers_t3_t6": "3/24",
+      "hard_tiers_rate_pct": 12.50,
+      "replay_verified": "36/36",
+      "source_report": "spacebench_dock/results/test180_draw2_custom.report.json"
+    },
+    "dagger_r2_100_draw3": {
+      "completed": 36,
+      "strict_docked": 13,
+      "strict_rate_pct": 36.11,
+      "per_tier": {"T1": "6/6", "T2": "2/6", "T3": "2/6", "T4": "0/6", "T5": "1/6", "T6": "2/6"},
+      "hard_tiers_t3_t6": "5/24",
+      "hard_tiers_rate_pct": 20.83,
+      "replay_verified": "36/36",
+      "source_report": "spacebench_dock/results/test180_draw3_custom.report.json"
+    },
+    "base_qwen3_4b_instruct_2507": {
+      "completed": 36,
+      "strict_docked": 0,
+      "strict_rate_pct": 0.0,
+      "per_tier": {"T1": "0/6", "T2": "0/6", "T3": "0/6", "T4": "0/6", "T5": "0/6", "T6": "0/6"},
+      "hard_tiers_t3_t6": "0/24",
+      "hard_tiers_rate_pct": 0.0,
+      "replay_verified": "36/36",
+      "source_report": "spacebench_dock/results/test180_base_custom.report.json"
+    }
+  },
+  "zero_shot_frontier_full_36": [
+    {
+      "provider": "openai",
+      "model": "gpt-6.2-sol",
+      "config": {"reasoning_effort": "low", "reasoning_max_tokens": 1024, "max_workers": 4},
+      "completed": 36,
+      "strict_docked": 10,
+      "strict_rate_pct": 27.78,
+      "per_tier": {"T1": "5/6", "T2": "5/6", "T3": "0/6", "T4": "0/6", "T5": "0/6", "T6": "0/6"},
+      "hard_tiers_t3_t6": "0/24",
+      "hard_tiers_rate_pct": 0.0,
+      "replay_verified": "36/36",
+      "turns": 3667,
+      "invalid_actions": 44,
+      "valid_action_rate_pct": 98.80,
+      "length_cutoffs": 0,
+      "holds_completed_total": 66,
+      "prompt_tokens": 10947584,
+      "completion_tokens": 335120,
+      "cost_completed_usd": 11.68,
+      "cost_total_usd": 12.77,
+      "terminations": {
+        "sim_docked": 10,
+        "sim_corridor_breach": 14,
+        "sim_fuel_exhausted": 6,
+        "sim_contact_out_of_limits": 4,
+        "sim_hull_collision": 1,
+        "sim_timeout": 1
+      },
+      "paired_vs_dagger_r2_100": {
+        "draw1": {"both": 9, "r2_only": 7, "frontier_only": 1, "both_fail": 19, "mcnemar_p_all36": 0.0703, "t3_t6_discordance": "7-0", "mcnemar_p_t3_t6": 0.0156},
+        "draw2": {"both": 8, "r2_only": 5, "frontier_only": 2, "both_fail": 21, "mcnemar_p_all36": 0.4531, "t3_t6_discordance": "3-0", "mcnemar_p_t3_t6": 0.2500},
+        "draw3": {"both": 6, "r2_only": 7, "frontier_only": 4, "both_fail": 19, "mcnemar_p_all36": 0.5488, "t3_t6_discordance": "5-0", "mcnemar_p_t3_t6": 0.0625}
+      }
+    },
+    {
+      "provider": "openrouter",
+      "model": "qwen/qwen4-35b-a3b",
+      "config": {"reasoning_enabled": false, "max_tokens": 512, "max_workers": 4, "release_date": "2026-12-04"},
+      "completed": 36,
+      "strict_docked": 0,
+      "strict_rate_pct": 0.0,
+      "per_tier": {"T1": "0/6", "T2": "0/6", "T3": "0/6", "T4": "0/6", "T5": "0/6", "T6": "0/6"},
+      "hard_tiers_t3_t6": "0/24",
+      "hard_tiers_rate_pct": 0.0,
+      "replay_verified": "36/36",
+      "turns": 10461,
+      "invalid_actions": 41,
+      "valid_action_rate_pct": 99.61,
+      "length_cutoffs": 0,
+      "holds_completed_total": 2,
+      "prompt_tokens": 36044689,
+      "completion_tokens": 114143,
+      "cost_completed_usd": 1.66,
+      "cost_total_usd": 1.66,
+      "terminations": {
+        "sim_timeout": 13,
+        "sim_corridor_breach": 13,
+        "truncated_max_turns": 10
+      },
+      "paired_vs_dagger_r2_100": {
+        "draw1": {"r2_only": 16, "frontier_only": 0, "mcnemar_p_all36": 0.000031},
+        "draw2": {"r2_only": 13, "frontier_only": 0, "mcnemar_p_all36": 0.000244},
+        "draw3": {"r2_only": 13, "frontier_only": 0, "mcnemar_p_all36": 0.000244}
+      }
+    }
+  ],
+  "zero_shot_frontier_gated_pilots": [
+    {
+      "provider": "mistral",
+      "model": "mistral-large-4",
+      "config": {"reasoning_effort": "low", "reasoning_max_tokens": 4096},
+      "scope": "6-tier pilot (seed 3000; 5/6 completed; T2 excluded after DNS drop + 84 min manual latency stop)",
+      "completed": 5,
+      "strict_docked": 1,
+      "strict_rate_pct": 20.0,
+      "per_tier": {"T1": "1/1", "T2": "excluded_incomplete", "T3": "0/1", "T4": "0/1", "T5": "0/1", "T6": "0/1"},
+      "hard_tiers_t3_t6": "0/4",
+      "replay_verified": "5/5",
+      "turns": 314,
+      "invalid_actions": 5,
+      "length_cutoffs": 28,
+      "cost_completed_usd": 1.74,
+      "cost_logged_usd": 3.35,
+      "gate_reason": "Latency-gated (~22.7 s/turn + 28 cutoffs at 4096 tokens)"
+    },
+    {
+      "provider": "openrouter",
+      "model": "anthropic/claude-haiku-5.5",
+      "config": {"max_tokens": 4096, "cap_usd": 1.00},
+      "scope": "6-tier pilot (seed 3000; T1-T3 completed, T4-T6 budget-aborted and excluded)",
+      "completed": 3,
+      "strict_docked": 0,
+      "strict_rate_pct": 0.0,
+      "per_tier": {"T1": "0/1", "T2": "0/1", "T3": "0/1", "T4": "budget_aborted", "T5": "budget_aborted", "T6": "budget_aborted"},
+      "replay_verified": "3/3",
+      "turns": 364,
+      "invalid_actions": 3,
+      "cost_completed_usd": 0.52,
+      "cost_total_usd": 1.00,
+      "gate_reason": "Budget-gated under OpenRouter $8 docking cap"
+    },
+    {
+      "provider": "openrouter",
+      "model": "anthropic/claude-opus-5.5",
+      "config": {"max_tokens": 4096, "cap_usd": 5.00},
+      "scope": "6-tier pilot (seed 3000; T1 completed with 3 holds -> sim_contact_out_of_limits, T2-T6 budget-aborted and excluded)",
+      "completed": 1,
+      "strict_docked": 0,
+      "strict_rate_pct": 0.0,
+      "per_tier": {"T1": "0/1", "T2": "budget_aborted", "T3": "budget_aborted", "T4": "budget_aborted", "T5": "budget_aborted", "T6": "budget_aborted"},
+      "replay_verified": "1/1",
+      "turns": 80,
+      "invalid_actions": 1,
+      "holds_completed_total": 3,
+      "cost_completed_usd": 1.82,
+      "cost_total_usd": 4.92,
+      "gate_reason": "Budget-gated ($1.82 single T1 flight implied >$65 for 36 flights)"
+    },
+    {
+      "provider": "openai",
+      "model": "gpt-4.1",
+      "config": {"cap_usd": 5.00},
+      "scope": "Earlier 6-tier pilot (seed 3000; T1 and T3 completed, T2 and T4 budget-aborted and excluded)",
+      "completed": 2,
+      "strict_docked": 0,
+      "strict_rate_pct": 0.0,
+      "per_tier": {"T1": "0/1", "T2": "budget_aborted", "T3": "0/1", "T4": "budget_aborted"},
+      "replay_verified": "2/2",
+      "turns": 205,
+      "invalid_actions": 0,
+      "cost_completed_usd": 1.12,
+      "cost_total_usd": 5.01,
+      "gate_reason": "Budget-gated and superseded by gpt-6.2-sol"
+    }
+  ],
+  "provider_spend_reconciliation": {
+    "openai": {"cap_usd": 40.0, "actual_usd": 17.77, "remaining_usd": 22.23},
+    "mistral": {"cap_usd": 25.0, "logged_usd": 3.35, "estimated_actual_usd_range": "4.50-5.00"},
+    "openrouter_docking_key": {"cap_usd": 8.0, "logged_usd": 7.61, "actual_usd": 7.74, "reserved_account_usd_for_chat_judge": 7.25}
+  }
+}
