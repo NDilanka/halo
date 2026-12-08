@@ -144,9 +144,33 @@
         "spacebench_dock/results/frontier_baselines_36_summary.json"
       ],
       "command": "python spacebench_dock/eval_frontier_baselines.py --provider <openai|mistral|openrouter> --models <MODEL> --seed_start 3000 --seed_count 6 --max_workers 4"
+    },
+    "branch_b_clean_room_certification": {
+      "cold_stage4_sft": "HF Job 6b16dd15d4e4160c761b0301 (105.33 min, $8.78, global_step=1462, 76,784,336 attended / 1,094,403 output tokens exact, train_loss=0.1301 exact, eval_loss=0.082473)",
+      "interleaved_3x_paired_test180": "HF Jobs 6b172634d4e4160c761cb65a + 6b172635ee3e16bc21b13fde ($15.63): seeds 101/102/103 R2 78, 88, 83 / 180 = 249/540 (46.11%, 180-scenario CI [40.38%, 51.84%], 30-seed CI [42.79%, 49.43%], 99.9960% valid, 91.48% holds>=1; tiers /90: T1 76, T2 67, T3 41, T4 4, T5 5, T6 56) vs paired Base 0/540 (0.00%, p=2.21e-75)",
+      "ffi_replay_verified": "1,080/1,080 exact outcomes & turns, 5,400/5,400 canonical uint64 hashes exact, 0.000000 N*s max error",
+      "total_hf_spend": "$24.42 Branch B; $139.40 / $150.00 total campaign HF spend ($10.60 reserve)",
+      "result_files": [
+        "spacebench_dock/results/branch_b_certification_summary.json"
+      ],
+      "hf_archive": "ThecodebtwHGF/spacebench-evals:cert-branch-b/ (51 files)"
+    },
+    "openrouter_blind_chat_judge": {
+      "protocol": "100/100 exact (prompt_id, prompt_sha256) matched UltraChat-100 pairs, dual-order --both_orders (400/400 verdicts)",
+      "claude_sonnet_5_5": "$1.1206: raw 65-77 (58 ties, 61.5% win+tie, p=0.356), debiased 34-46 (p=0.219), strict order-consistent exact tie 22 vs 22 (p=1.000), helpfulness -0.050, coherence -0.045, 0/200 leaks",
+      "openai_gpt_4_1": "$0.5087: raw 83-93 (24 ties, 53.5% win+tie, p=0.498), debiased 19-24 (p=0.542), strict order-consistent 11 vs 16 (p=0.442), helpfulness -0.050, coherence -0.045, 0/200 leaks",
+      "pooled": "148 R2 / 170 Base / 82 Ties (57.5% win+tie, p=0.239, 0/400 leaks), actual key spend $1.7908 (OpenRouter combined $9.53)",
+      "result_files": [
+        "spacebench_dock/results/openrouter_blind_chat_judge_summary.json"
+      ],
+      "command": "python -m spacebench_dock.eval_openrouter_chat_judge --base_json plain_chat_base_100_matched.json --cand_json plain_chat_r2_100_matched.json --both_orders --judges anthropic/claude-sonnet-5.5,openai/gpt-4.1"
     }
   },
   "result_files_sha256": {
+    "spacebench_dock/results/branch_b_certification_summary.json": {
+      "bytes": 6309,
+      "sha256": "90beb229939968141a3a43b0e97ff6f6d7c267e929a64a8df427740ab4141dd0"
+    },
     "spacebench_dock/results/dev180_custom.report.json": {
       "bytes": 97376,
       "sha256": "e3d3ee27e2d4cc543202bc976cb8444bdcd4f1c7d53bb01e2131da0a8289533f"
@@ -186,6 +210,10 @@
     "spacebench_dock/results/judge30_dagger_r2_100.report.json": {
       "bytes": 21543,
       "sha256": "21273ef7051f8247eeb06e247075c32f7f69c0b80ccef9a6e7a93fd4dac659fe"
+    },
+    "spacebench_dock/results/openrouter_blind_chat_judge_summary.json": {
+      "bytes": 4634,
+      "sha256": "764dc57ae35a4785b6f5b73b7a2ea081d27f4c8f5a623d8f2d92f70dc8f82f62"
     },
     "spacebench_dock/results/test180_base_custom.analysis.json": {
       "bytes": 11449,

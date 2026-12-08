@@ -1,0 +1,150 @@
+{
+  "schema_version": 1,
+  "date_utc": "2026-12-08",
+  "evaluation": "OpenRouter Prompt-Matched Dual-Order Blind A/B Chat Judge",
+  "harness": "spacebench_dock/eval_openrouter_chat_judge.py",
+  "harness_commit": "d14dfc276951a2e7daec111405694781a3df6180",
+  "models_compared": {
+    "base": "Qwen/Qwen3-4B-Instruct-2507",
+    "finetuned": "dagger_r2_100 (ThecodebtwHGF/qwen3-4b-spacebench-sft-rule4:dagger-r2-v1/checkpoint-1462 @ e8f6826e)"
+  },
+  "dataset": {
+    "source": "HuggingFaceH4/ultrachat_200k (test_sft, seed=42)",
+    "artifact": "ThecodebtwHGF/spacebench-evals:cert-branch-b/plain_chat_{base,r2}_100_matched.json",
+    "matched_pairs": 100,
+    "exact_prompt_id_and_sha256_verified": "100/100",
+    "prompts_included": true,
+    "base_mean_chars": 1079.1,
+    "r2_mean_chars": 1066.2,
+    "base_dock_leaks": 0,
+    "r2_dock_leaks": 0
+  },
+  "protocol": {
+    "dual_order": true,
+    "both_orders_flag": "--both_orders",
+    "total_verdicts": 400,
+    "completed_verdicts": 400,
+    "missing_verdicts": 0,
+    "cross_family_non_qwen_judges": ["anthropic/claude-sonnet-5.5", "openai/gpt-4.1"]
+  },
+  "judges": [
+    {
+      "model": "anthropic/claude-sonnet-5.5",
+      "completed": 200,
+      "raw_dual_order": {
+        "r2_wins": 65,
+        "base_wins": 77,
+        "ties": 58,
+        "r2_win_plus_tie_pct": 61.5,
+        "r2_win_plus_half_tie_pct": 47.0,
+        "non_tie_win_rate_pct": 45.8,
+        "non_tie_wilson_ci95_pct": [37.8, 54.0],
+        "exact_binomial_p": 0.356
+      },
+      "position_debiased_items_n100": {
+        "r2_wins": 34,
+        "base_wins": 46,
+        "ties_plus_flips": 20,
+        "both_tie": 11,
+        "pos_flip": 9,
+        "r2_win_plus_tie_pct": 54.0,
+        "exact_sign_test_p": 0.219,
+        "strict_order_consistent_r2_wins": 22,
+        "strict_order_consistent_base_wins": 22,
+        "strict_order_consistent_p": 1.000
+      },
+      "rubric_5pt": {
+        "helpfulness_r2": 2.930,
+        "helpfulness_base": 2.980,
+        "helpfulness_delta": -0.050,
+        "coherence_r2": 3.340,
+        "coherence_base": 3.385,
+        "coherence_delta": -0.045
+      },
+      "position_bias_diagnostic": {
+        "slot_a_picks": 48,
+        "slot_b_picks": 94,
+        "ties": 58,
+        "dual_order_consistency_pct": 55.0
+      },
+      "domain_leaks_r2": 0,
+      "domain_leaks_base": 0,
+      "verdict_spend_usd": 1.1206
+    },
+    {
+      "model": "openai/gpt-4.1",
+      "completed": 200,
+      "raw_dual_order": {
+        "r2_wins": 83,
+        "base_wins": 93,
+        "ties": 24,
+        "r2_win_plus_tie_pct": 53.5,
+        "r2_win_plus_half_tie_pct": 47.5,
+        "non_tie_win_rate_pct": 47.2,
+        "non_tie_wilson_ci95_pct": [39.9, 54.5],
+        "exact_binomial_p": 0.498
+      },
+      "position_debiased_items_n100": {
+        "r2_wins": 19,
+        "base_wins": 24,
+        "ties_plus_flips": 57,
+        "both_tie": 4,
+        "pos_flip": 53,
+        "r2_win_plus_tie_pct": 76.0,
+        "exact_sign_test_p": 0.542,
+        "strict_order_consistent_r2_wins": 11,
+        "strict_order_consistent_base_wins": 16,
+        "strict_order_consistent_p": 0.442
+      },
+      "rubric_5pt": {
+        "helpfulness_r2": 4.125,
+        "helpfulness_base": 4.175,
+        "helpfulness_delta": -0.050,
+        "coherence_r2": 4.140,
+        "coherence_base": 4.185,
+        "coherence_delta": -0.045
+      },
+      "position_bias_diagnostic": {
+        "slot_a_picks": 31,
+        "slot_b_picks": 145,
+        "ties": 24,
+        "dual_order_consistency_pct": 31.0
+      },
+      "domain_leaks_r2": 0,
+      "domain_leaks_base": 0,
+      "verdict_spend_usd": 0.5087
+    }
+  ],
+  "pooled_both_judges": {
+    "completed": 400,
+    "r2_wins": 148,
+    "base_wins": 170,
+    "ties": 82,
+    "r2_win_plus_tie_pct": 57.5,
+    "r2_win_plus_half_tie_pct": 47.3,
+    "non_tie_win_rate_pct": 46.5,
+    "exact_binomial_p": 0.239,
+    "helpfulness_delta": -0.050,
+    "coherence_delta": -0.045,
+    "domain_leaks_total": "0/400"
+  },
+  "inter_judge_reliability": {
+    "raw_3way_agreement_pct": 46.0,
+    "raw_3way_cohen_kappa": 0.171,
+    "raw_decisive_pairs": 123,
+    "raw_decisive_agreement_pct": 70.7,
+    "raw_decisive_cohen_kappa": 0.412,
+    "debiased_decisive_pairs": 37,
+    "debiased_decisive_agreement_pct": 67.6,
+    "debiased_decisive_cohen_kappa": 0.329
+  },
+  "openrouter_spend_usd": {
+    "claude_sonnet_5_5_verdicts": 1.1206,
+    "gpt_4_1_verdicts": 0.5087,
+    "parse_retries_and_resume": 0.1288,
+    "preflight_2pair_pilot": 0.0327,
+    "chat_judge_actual_key_delta": 1.7908,
+    "frontier_docking_key_actual": 7.74,
+    "openrouter_combined_total": 9.53
+  }
+}
