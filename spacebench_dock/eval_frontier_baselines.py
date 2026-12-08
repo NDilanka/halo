@@ -99,6 +99,7 @@ PROVIDER_SPECS: dict[str, dict[str, Any]] = {
 # Conservative USD per 1M tokens: (input_per_1m, cached_input_per_1m, output_per_1m).
 # Used when the API response does not report exact usage.cost (OpenRouter returns usage.cost directly).
 MODEL_PRICING_PER_1M: dict[str, tuple[float, float, float]] = {
+    "gpt-6.2-astra": (8.00, 0.40, 40.00),
     "gpt-6.2-sol": (2.00, 0.10, 10.00),
     "gpt-6.1-terra": (1.00, 0.05, 5.00),
     "gpt-6-luna": (0.10, 0.01, 0.50),
@@ -123,9 +124,6 @@ MODEL_PRICING_PER_1M: dict[str, tuple[float, float, float]] = {
     "google/gemini-2.5-pro": (1.25, 0.3125, 10.00),
     "google/gemini-2.5-flash": (0.30, 0.075, 2.50),
     "qwen/qwen4-35b-a3b": (0.06, 0.006, 0.36),
-    "deepseek/deepseek-v4.1-flash-1017": (0.02, 0.002, 0.20),
-    "deepseek/deepseek-r1": (0.55, 0.14, 2.19),
-    "deepseek/deepseek-chat": (0.27, 0.07, 1.10),
     "openai/gpt-4o": (2.50, 1.25, 10.00),
     "openai/o4-mini": (1.10, 0.275, 4.40),
 }

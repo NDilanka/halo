@@ -1,0 +1,350 @@
+{
+  "schema_version": 1,
+  "date_utc": "2026-12-08",
+  "benchmark": "SpaceBench Dock v1",
+  "ffi_source_commit": "3a64b68eb08573f443677389789ae2c883820f89",
+  "ffi_library_sha256": "5537cda507f5003ab6449654174c75d1056862bdb7974a4057f0c94c5f097acd",
+  "slice": {
+    "name": "matched_12flight_nested_subset",
+    "tiers": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6
+    ],
+    "seeds": [
+      3000,
+      3001
+    ],
+    "flights_per_draw": 12,
+    "easy_flights": 4,
+    "hard_flights": 8,
+    "encoding": "ladder16",
+    "system_instruction": "concise",
+    "max_turns": 600,
+    "max_invalid_actions": 20
+  },
+  "fairness_and_context_window_disclosure": {
+    "sliding_window_models": [
+      "dagger_r2_100",
+      "openai:gpt-6.2-astra",
+      "openai:gpt-6.2-sol",
+      "openrouter:qwen/qwen4-35b-a3b",
+      "Qwen/Qwen3-4B-Instruct-2507"
+    ],
+    "sliding_window_rule": "history_turns=4 (last 4 display/action pairs + current display)",
+    "full_episode_session_models": [
+      "claude-fable-5.2",
+      "gemini-4-neon",
+      "claude-opus-5-5"
+    ],
+    "full_episode_session_rule": "Factory Droid CLI persistent stream-json session (-r low, --disable-builtin-skills, --only-tools Read), retaining full cumulative turn history up to 128-340 turns across the episode.",
+    "mechanistic_note": "Full-episode memory directly corroborates the Tier 4-5 partial-observability diagnosis: under history_turns=4, all zero-shot API models scored 0 on T4 (teacher probes up to STUCK_ID_MAX_SAMPLES=24 samples / 10 s), whereas with full-episode session memory both claude-fable-5.2 (128 turns) and claude-opus-5-5 (340 turns) docked T4 s3000."
+  },
+  "cpu_reference_teachers": {
+    "classical": {
+      "strict_docked": 12,
+      "flights": 12,
+      "strict_rate_pct": 100.0,
+      "easy_t1_t2": "4/4",
+      "hard_t3_t6": "8/8"
+    },
+    "rule4": {
+      "strict_docked": 11,
+      "flights": 12,
+      "strict_rate_pct": 91.67,
+      "easy_t1_t2": "4/4",
+      "hard_t3_t6": "7/8"
+    }
+  },
+  "leaderboard_8_models": [
+    {
+      "rank": 1,
+      "model": "claude-fable-5.2",
+      "harness": "Droid CLI (-r low)",
+      "context_window": "full-episode session (up to 141 turns)",
+      "completed": 12,
+      "strict_docked": 8,
+      "strict_rate_pct": 66.67,
+      "easy_t1_t2": "4/4",
+      "easy_t1_t2_pct": 100.0,
+      "hard_t3_t6": "4/8",
+      "hard_t3_t6_pct": 50.0,
+      "per_tier": {
+        "T1": "2/2",
+        "T2": "2/2",
+        "T3": "1/2",
+        "T4": "1/2",
+        "T5": "1/2",
+        "T6": "1/2"
+      },
+      "turns_total": 934,
+      "invalid_actions": 22,
+      "valid_action_rate_pct": 97.7,
+      "tool_call_attempts": 0,
+      "api_cash_usd": 0.0,
+      "ffi_replay_verified": "12/12 (60/60 canonical uint64 hashes exact)",
+      "terminations": {
+        "sim_docked": 8,
+        "sim_contact_out_of_limits": 2,
+        "sim_corridor_breach": 1,
+        "sim_timeout": 1
+      }
+    },
+    {
+      "rank": 2,
+      "model": "dagger_r2_100 (Qwen3-4B LoRA, Ours)",
+      "harness": "Local vLLM (temp=0.0, Branch B x3 paired cert)",
+      "context_window": "history_turns=4",
+      "completed_pooled": 36,
+      "strict_docked_pooled": 15,
+      "draws_strict_per_12": [
+        6,
+        5,
+        4
+      ],
+      "strict_rate_pct": 41.67,
+      "easy_t1_t2": "9/12",
+      "easy_t1_t2_pct": 75.0,
+      "hard_t3_t6": "6/24",
+      "hard_t3_t6_pct": 25.0,
+      "per_tier_pooled": {
+        "T1": "4/6",
+        "T2": "5/6",
+        "T3": "1/6",
+        "T4": "0/6",
+        "T5": "1/6",
+        "T6": "4/6"
+      },
+      "turns_total": 8854,
+      "invalid_actions": 0,
+      "valid_action_rate_pct": 100.0,
+      "api_cash_usd": 0.0,
+      "full_cert_test180_x3": "249/540 (46.11%)",
+      "historical_12flight_x3": {
+        "draws_strict_per_12": [
+          5,
+          4,
+          2
+        ],
+        "pooled_strict": 11,
+        "pooled_flights": 36,
+        "pooled_strict_rate_pct": 30.56,
+        "easy_t1_t2": "8/12",
+        "easy_t1_t2_pct": 66.67,
+        "hard_t3_t6": "3/24",
+        "hard_t3_t6_pct": 12.5,
+        "per_tier_pooled": {
+          "T1": "5/6",
+          "T2": "3/6",
+          "T3": "2/6",
+          "T4": "0/6",
+          "T5": "0/6",
+          "T6": "1/6"
+        },
+        "turns_total": 7961,
+        "invalid_actions": 1,
+        "valid_action_rate_pct": 99.9874
+      },
+      "ffi_replay_verified": "36/36 Branch B + 36/36 Historical exact"
+    },
+    {
+      "rank": 3,
+      "model": "gemini-4-neon",
+      "harness": "Droid CLI (-r low)",
+      "context_window": "full-episode session (up to 71 turns)",
+      "completed": 12,
+      "strict_docked": 4,
+      "strict_rate_pct": 33.33,
+      "easy_t1_t2": "3/4",
+      "easy_t1_t2_pct": 75.0,
+      "hard_t3_t6": "1/8",
+      "hard_t3_t6_pct": 12.5,
+      "per_tier": {
+        "T1": "2/2",
+        "T2": "1/2",
+        "T3": "1/2",
+        "T4": "0/2",
+        "T5": "0/2",
+        "T6": "0/2"
+      },
+      "turns_total": 585,
+      "invalid_actions": 46,
+      "valid_action_rate_pct": 92.71,
+      "tool_call_attempts": 0,
+      "api_cash_usd": 0.0,
+      "ffi_replay_verified": "12/12 (60/60 canonical uint64 hashes exact)",
+      "terminations": {
+        "sim_contact_out_of_limits": 6,
+        "sim_docked": 4,
+        "invalid_action_limit": 2
+      }
+    },
+    {
+      "rank": 4,
+      "model": "openai:gpt-6.2-astra",
+      "harness": "Direct OpenAI API (reasoning_effort=low, 1024)",
+      "context_window": "history_turns=4",
+      "completed": 12,
+      "strict_docked": 3,
+      "strict_rate_pct": 25.0,
+      "easy_t1_t2": "2/4",
+      "easy_t1_t2_pct": 50.0,
+      "hard_t3_t6": "1/8",
+      "hard_t3_t6_pct": 12.5,
+      "per_tier": {
+        "T1": "1/2",
+        "T2": "1/2",
+        "T3": "1/2",
+        "T4": "0/2",
+        "T5": "0/2",
+        "T6": "0/2"
+      },
+      "turns_total": 925,
+      "invalid_actions": 21,
+      "valid_action_rate_pct": 97.78,
+      "prompt_tokens": 2766461,
+      "cached_tokens": 1816887,
+      "completion_tokens": 34910,
+      "api_cash_usd": 9.72,
+      "api_cash_usd_exact": 9.719747,
+      "ffi_replay_verified": "12/12 (60/60 canonical uint64 hashes exact)",
+      "terminations": {
+        "sim_docked": 3,
+        "sim_contact_out_of_limits": 7,
+        "sim_fuel_exhausted": 2
+      }
+    },
+    {
+      "rank": 5,
+      "model": "openai:gpt-6.2-sol",
+      "harness": "Direct OpenAI API (reasoning_effort=low, 1024)",
+      "context_window": "history_turns=4",
+      "completed": 12,
+      "strict_docked": 3,
+      "strict_rate_pct": 25.0,
+      "easy_t1_t2": "3/4",
+      "easy_t1_t2_pct": 75.0,
+      "hard_t3_t6": "0/8",
+      "hard_t3_t6_pct": 0.0,
+      "per_tier": {
+        "T1": "1/2",
+        "T2": "2/2",
+        "T3": "0/2",
+        "T4": "0/2",
+        "T5": "0/2",
+        "T6": "0/2"
+      },
+      "turns_total": 1330,
+      "invalid_actions": 12,
+      "valid_action_rate_pct": 99.11,
+      "api_cash_usd": 4.17,
+      "full_36_slice": "10/36 (27.78%, T3-T6 0/24, $12.77 total)",
+      "ffi_replay_verified": "12/12 exact (subset of 36/36 verified)"
+    },
+    {
+      "rank": 6,
+      "model": "claude-opus-5-5",
+      "harness": "Droid CLI (-r low)",
+      "context_window": "full-episode session (up to 340 turns)",
+      "completed": 12,
+      "strict_docked": 2,
+      "strict_rate_pct": 16.67,
+      "easy_t1_t2": "0/4",
+      "easy_t1_t2_pct": 0.0,
+      "hard_t3_t6": "2/8",
+      "hard_t3_t6_pct": 25.0,
+      "per_tier": {
+        "T1": "0/2",
+        "T2": "0/2",
+        "T3": "1/2",
+        "T4": "1/2",
+        "T5": "0/2",
+        "T6": "0/2"
+      },
+      "turns_total": 1643,
+      "invalid_actions": 32,
+      "valid_action_rate_pct": 98.09,
+      "tool_call_attempts": 12,
+      "api_cash_usd": 0.0,
+      "ffi_replay_verified": "12/12 (60/60 canonical uint64 hashes exact)",
+      "terminations": {
+        "sim_contact_out_of_limits": 7,
+        "sim_docked": 2,
+        "sim_corridor_breach": 2,
+        "sim_hull_collision": 1
+      }
+    },
+    {
+      "rank": 7,
+      "model": "openrouter:qwen/qwen4-35b-a3b",
+      "harness": "OpenRouter API (nothink)",
+      "context_window": "history_turns=4",
+      "completed": 12,
+      "strict_docked": 0,
+      "strict_rate_pct": 0.0,
+      "easy_t1_t2": "0/4",
+      "easy_t1_t2_pct": 0.0,
+      "hard_t3_t6": "0/8",
+      "hard_t3_t6_pct": 0.0,
+      "per_tier": {
+        "T1": "0/2",
+        "T2": "0/2",
+        "T3": "0/2",
+        "T4": "0/2",
+        "T5": "0/2",
+        "T6": "0/2"
+      },
+      "turns_total": 2005,
+      "invalid_actions": 24,
+      "valid_action_rate_pct": 98.82,
+      "api_cash_usd": 0.31,
+      "full_36_slice": "0/36 (0.00%, $1.66 total)",
+      "ffi_replay_verified": "12/12 exact (subset of 36/36 verified)"
+    },
+    {
+      "rank": 8,
+      "model": "Qwen/Qwen3-4B-Instruct-2507 (Base)",
+      "harness": "Local vLLM (temp=0.0, Branch B paired)",
+      "context_window": "history_turns=4",
+      "completed": 12,
+      "strict_docked": 0,
+      "strict_rate_pct": 0.0,
+      "easy_t1_t2": "0/4",
+      "easy_t1_t2_pct": 0.0,
+      "hard_t3_t6": "0/8",
+      "hard_t3_t6_pct": 0.0,
+      "per_tier": {
+        "T1": "0/2",
+        "T2": "0/2",
+        "T3": "0/2",
+        "T4": "0/2",
+        "T5": "0/2",
+        "T6": "0/2"
+      },
+      "turns_total": 5280,
+      "invalid_actions": 21,
+      "valid_action_rate_pct": 99.6,
+      "api_cash_usd": 0.0,
+      "full_cert_test180_x3": "0/540 (0.00%)",
+      "ffi_replay_verified": "12/12 exact (subset of 540/540 verified)"
+    }
+  ],
+  "new_12flight_replay_receipt": {
+    "astra_direct_openai": "12/12 exact (60/60 canonical uint64 hashes, 0 mismatches)",
+    "droid_cli_3_models": "36/36 exact (180/180 canonical uint64 hashes, 0 mismatches)",
+    "total_new_flights_verified": "48/48 (240/240 canonical uint64 hashes exact)"
+  },
+  "cumulative_campaign_spend_reconciliation": {
+    "hf_jobs_usd": 139.4,
+    "hf_jobs_cap_usd": 150.0,
+    "openrouter_usd": 9.53,
+    "openai_usd": 27.49,
+    "openai_breakdown": "$17.77 prior (gpt-6.2-sol + gpt-4.1) + $9.72 (gpt-6.2-astra 12-flight)",
+    "openai_cap_usd": 40.0,
+    "mistral_estimated_usd_range": "4.50-5.00",
+    "droid_cli_direct_api_cash_usd": 0.0
+  }
+}

@@ -12,7 +12,8 @@
     "evals_archive_repo": "ThecodebtwHGF/spacebench-evals",
     "evals_archive_revisions": {
       "dagger_r1_and_r2_gencap": "36c884ad5768b64c4c52a5bf6e0e60b5b18ad6f8",
-      "test180_4domain_and_judge30": "b5057a66f3ab81fabd9181e829d3056befd67725"
+      "test180_4domain_and_judge30": "b5057a66f3ab81fabd9181e829d3056befd67725",
+      "frontier_12flight_8model": "8457d7aba7c5426324c3f509d7f789f3ea8117ec"
     },
     "simulator_source_repo": "https://github.com/NDilanka/spacebench",
     "simulator_source_commit": "3a64b68eb08573f443677389789ae2c883820f89",
@@ -164,6 +165,15 @@
         "spacebench_dock/results/openrouter_blind_chat_judge_summary.json"
       ],
       "command": "python -m spacebench_dock.eval_openrouter_chat_judge --base_json plain_chat_base_100_matched.json --cand_json plain_chat_r2_100_matched.json --both_orders --judges anthropic/claude-sonnet-5.5,openai/gpt-4.1"
+    },
+    "matched_12flight_8model_frontier": {
+      "slice": "seeds 3000..3001 x T1..T6 (12 flights; 48/48 new flights FFI replay exact across 240/240 canonical uint64 hashes)",
+      "context_window_disclosure": "Droid CLI runs (claude-fable-5.2, gemini-4-neon, claude-opus-5-5) use persistent stream-json full-episode sessions (up to 340 turns); local 4B (dagger_r2_100, Base) and Direct API runs (gpt-6.2-astra, gpt-6.2-sol, qwen4-35b-a3b) use strict history_turns=4 sliding window.",
+      "leaderboard": "1. claude-fable-5.2 (Droid CLI full-ep) 8/12=66.7% (Easy 4/4, Hard 4/8, 97.70% valid, 0 tool calls, $0); 2. dagger_r2_100 (4B LoRA, history_turns=4) Branch B 15/36=41.7% (draws 6,5,4/12, Easy 9/12, Hard 6/24, 100.0% valid; Hist 11/36=30.6% [5,4,2/12]); 3. gemini-4-neon (Droid CLI full-ep) 4/12=33.3% (Easy 3/4, Hard 1/8, 92.71% valid, 0 tool calls, $0); 4. openai:gpt-6.2-astra (Direct API, history_turns=4) 3/12=25.0% (Easy 2/4, Hard 1/8 [T3 s3000], 97.78% valid, $9.72); 5. openai:gpt-6.2-sol (Direct API, history_turns=4) 3/12=25.0% (Easy 3/4, Hard 0/8, 99.11% valid); 6. claude-opus-5-5 (Droid CLI full-ep) 2/12=16.7% (Easy 0/4, Hard 2/8 [T3/T4 s3000], 98.09% valid, 12 tool attempts, $0); 7. openrouter:qwen/qwen4-35b-a3b 0/12 (98.82% valid); 8. Base Qwen3-4B 0/12 (99.60% valid)",
+      "result_files": [
+        "spacebench_dock/results/matched_12flight_8model_summary.json"
+      ],
+      "hf_archive_prefix": "ThecodebtwHGF/spacebench-evals@8457d7aba7c5426324c3f509d7f789f3ea8117ec:frontier-12flight-8model/"
     }
   },
   "result_files_sha256": {
@@ -210,6 +220,10 @@
     "spacebench_dock/results/judge30_dagger_r2_100.report.json": {
       "bytes": 21543,
       "sha256": "21273ef7051f8247eeb06e247075c32f7f69c0b80ccef9a6e7a93fd4dac659fe"
+    },
+    "spacebench_dock/results/matched_12flight_8model_summary.json": {
+      "bytes": 10207,
+      "sha256": "112bd25753a2dabca4cd50a4cdbccb8b43c491196f8da56e7e3989dac3a73be5"
     },
     "spacebench_dock/results/openrouter_blind_chat_judge_summary.json": {
       "bytes": 4634,

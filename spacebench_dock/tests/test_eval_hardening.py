@@ -301,6 +301,7 @@ class TestFrontierBaselinesHardening:
             assert payload["reasoning_effort"] == "low"
 
         expected_prices = {
+            "gpt-6.2-astra": (8.00, 0.40, 40.00),
             "gpt-6.2-sol": (2.00, 0.10, 10.00),
             "gpt-6.1-terra": (1.00, 0.05, 5.00),
             "gpt-6-luna": (0.10, 0.01, 0.50),
@@ -308,7 +309,6 @@ class TestFrontierBaselinesHardening:
             "mistral-large-latest": (0.70, 0.07, 2.10),
             "anthropic/claude-haiku-5.5": (0.10, 0.01, 0.50),
             "qwen/qwen4-35b-a3b": (0.06, 0.006, 0.36),
-            "deepseek/deepseek-v4.1-flash-1017": (0.02, 0.002, 0.20),
         }
         for model, expected in expected_prices.items():
             assert eval_frontier_baselines.resolve_pricing(model) == expected
