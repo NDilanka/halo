@@ -14,7 +14,9 @@
       "dagger_r1_and_r2_gencap": "36c884ad5768b64c4c52a5bf6e0e60b5b18ad6f8",
       "test180_4domain_and_judge30": "b5057a66f3ab81fabd9181e829d3056befd67725",
       "frontier_12flight_8model": "8457d7aba7c5426324c3f509d7f789f3ea8117ec",
-      "cert_branch_b": "8457d7aba7c5426324c3f509d7f789f3ea8117ec"
+      "cert_branch_b": "8457d7aba7c5426324c3f509d7f789f3ea8117ec",
+      "demo_video": "9fe461c346d0126b71dc72f366537caf96eb6ca7",
+      "wave2_signed_out_verification": "c1566635f899bbd9685c063ed558de1f3caa09a8"
     },
     "simulator_source_repo": "https://github.com/NDilanka/spacebench",
     "simulator_source_commit": "3a64b68eb08573f443677389789ae2c883820f89",
@@ -24,7 +26,16 @@
     "training_config_sha256": "2b75d52cddbf7b3720d0c020762aec5986c848a305ee89298929fb34a93e3e08",
     "base_model_revision": "cdbee75f17c01a7cc42f958dc650907174af0554",
     "reproduce_train_command": "bash spacebench_dock/reproduce_stage4.sh",
-    "reproduce_eval_command": "bash spacebench_dock/judge_eval.sh"
+    "reproduce_eval_command": "bash spacebench_dock/judge_eval.sh",
+    "demo_video_url": "https://huggingface.co/datasets/ThecodebtwHGF/spacebench-evals/resolve/main/demo/spacebench-dock-demo.mp4",
+    "demo_video_meta": {
+      "duration_seconds": 70.0,
+      "resolution": "1280x720",
+      "fps": 24,
+      "bytes": 6766395,
+      "codec": "H.264 +faststart",
+      "hf_commit": "9fe461c346d0126b71dc72f366537caf96eb6ca7"
+    }
   },
   "upstream_datasets_and_benchmarks": {
     "openai/gsm8k": {
@@ -154,7 +165,7 @@
       "cold_stage4_sft": "HF Job 6b16dd15d4e4160c761b0301 (105.33 min, $8.78, global_step=1462, 76,784,336 attended / 1,094,403 output tokens exact, 264,309,400-byte size exact, 4-decimal train_loss=0.1301 exact, eval_loss=0.082473 vs 0.082751 original; distinct bf16 safetensors SHA-256 c49360f4... vs locked 59986be1...)",
       "interleaved_3x_paired_test180": "HF Jobs 6b172634d4e4160c761cb65a + 6b172635ee3e16bc21b13fde ($15.63; locked adapter): seeds 101/102/103 R2 78, 88, 83 / 180 = 249/540 (+46.11 pp vs paired Base 0/540; per-draw exact McNemar p=6.62e-24, 6.46e-27, 2.07e-25; 180-scenario CI [40.38%, 51.84%], 30-seed CI [42.79%, 49.43%], 99.9960% valid, 91.48% holds>=1; tiers /90: T1 76, T2 67, T3 41, T4 4, T5 5, T6 56)",
       "ffi_replay_verified": "1,080/1,080 exact outcomes & turns, 5,400/5,400 canonical uint64 hashes exact, 0.000000 N*s max error",
-      "total_hf_spend": "$24.42 Branch B; $139.40 / $150.00 total campaign HF spend ($10.60 reserve)",
+      "total_hf_spend": "$24.42 Branch B + $2.76 signed-out wrapper & cold-retrain verification; $142.16 / $150.00 total campaign HF spend ($7.84 reserve, 0 orphan jobs)",
       "result_files": [
         "spacebench_dock/results/branch_b_certification_summary.json"
       ],
@@ -202,6 +213,18 @@
       "result_files": [
         "spacebench_dock/results/openrouter_position_bias_summary.json"
       ]
+    },
+    "wave2_signed_out_wrapper_and_cold_retrain": {
+      "authentication": "100% signed-out anonymous (HF_TOKEN=<UNSET>, 0 secrets)",
+      "verified_commit": "3417a1c0cd24add2200004c76e2fe23367a9b32a",
+      "job_a_reproduce_stage4_smoke": "HF Job 6b18dfdd126924c4c8523267 (halo:hopper-1.3.0, 1x H200, 106 s, $0.15, exit 0): bash spacebench_dock/reproduce_stage4.sh --max_steps=2 (train_loss=0.1709, 1,312 unmasked output tokens)",
+      "job_b_judge_eval_smoke": "HF Job 6b18dfde126924c4c8523269 (halo:vllm-0.32.0-1.3.0, 1x H200, 177 s, $0.25, exit 0): bash spacebench_dock/judge_eval.sh --smoke (single-container vllm serve + standalone_eval.py, 2/2 LoRA vs 0/2 Base, 4/4 episodes / 20/20 hashes FFI exact)",
+      "job_c_cold_retrain_c49360f4_test180": "HF Job 6b18e0f66c859043115347bb (halo:vllm-0.32.0-1.3.0, 1x H200, 1,701 s, $2.36, exit 0): cold-retrained Branch B weights c49360f4efdf3110... flew held-out test-180 (seed=101) at 78/180 (43.33%, exact match to locked e8f6826e seed=101 78/180), 165/180 (91.67%) holds>=1, 41,108/41,108 (100.0000%) valid actions, 180/180 (900/900 hashes) FFI exact (per-tier T1 27, T2 20, T3 13, T4 2, T5 0, T6 16)",
+      "hf_archive_report": "ThecodebtwHGF/spacebench-evals@c1566635f899bbd9685c063ed558de1f3caa09a8:cert-branch-b/cold_retrain_c49360f4_test180_seed101.report.json",
+      "wave2_total_cost_usd": 2.76,
+      "campaign_hf_total_usd": 142.16,
+      "hf_remaining_reserve_usd": 7.84,
+      "orphan_jobs": 0
     }
   },
   "result_files_sha256": {
