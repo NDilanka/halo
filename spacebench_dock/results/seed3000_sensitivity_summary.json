@@ -1,0 +1,368 @@
+{
+  "schema_version": 1,
+  "audit": "Leave-Seed-3000-Out Sensitivity Analysis (TEST_SEEDS 3001..3029 vs Full 3000..3029)",
+  "rationale": "Prior deterministic rule:4 teacher design inspected seed 3000 before student freeze (disjoint student training seeds 10000+, 40000+ never included seed 3000). This sensitivity audit removes all 6 seed-3000 scenarios (18 flights per 3-draw series) without altering the primary registered headline.",
+  "hf_archive_revision": "8457d7aba7c5426324c3f509d7f789f3ea8117ec",
+  "branch_b_source_reports_sha256": {
+    "cert-branch-b/test180_seed101_r2.report.json": {
+      "bytes": 97091,
+      "sha256": "28c24df3a616432ee85d5cb56cdf3a9bfda50e85fb798250d93807a210fb6472"
+    },
+    "cert-branch-b/test180_seed101_base.report.json": {
+      "bytes": 96864,
+      "sha256": "6ae99b25fec440cb454e5f4591b1b703860a065093ca09ad627d6274a03b5dc9"
+    },
+    "cert-branch-b/test180_seed102_r2.report.json": {
+      "bytes": 97185,
+      "sha256": "588711fb7384864bc52ffddea6292fcecd85153f19acabc37241f35b5f90aa04"
+    },
+    "cert-branch-b/test180_seed102_base.report.json": {
+      "bytes": 96871,
+      "sha256": "ae70dd58441779ab890aea538be50b919d05e44df4526feb65d718cb46c11488"
+    },
+    "cert-branch-b/test180_seed103_r2.report.json": {
+      "bytes": 97200,
+      "sha256": "8e25647a05dadab1566805ee5b842284475daf25915dc33f150f47e56032342b"
+    },
+    "cert-branch-b/test180_seed103_base.report.json": {
+      "bytes": 96921,
+      "sha256": "df13c04641011469bcc980be76172743dee0ccf44d8de5223a5df991a1131d00"
+    }
+  },
+  "seed_3000_alone": {
+    "branch_b_r2_strict_by_draw_out_of_6": [
+      3,
+      2,
+      3
+    ],
+    "branch_b_r2_strict_pooled": "8/18 (44.44%)",
+    "historical_r2_strict_by_draw_out_of_6": [
+      2,
+      3,
+      1
+    ],
+    "historical_r2_strict_pooled": "6/18 (33.33%)"
+  },
+  "branch_b_clean_room": {
+    "full_30_seeds_540": {
+      "r2_strict": 249,
+      "r2_total": 540,
+      "r2_rate_pct": 46.11,
+      "base_strict": 0,
+      "base_total": 540,
+      "base_rate_pct": 0.0,
+      "scenario_count": 180,
+      "seed_count": 30,
+      "ci95_scenario_clustered_pct": [
+        40.42,
+        51.8
+      ],
+      "ci95_seed_clustered_pct": [
+        42.93,
+        49.29
+      ],
+      "per_draw": [
+        {
+          "draw": "seed101",
+          "r2_strict": 78,
+          "base_strict": 0,
+          "flights": 180,
+          "r2_rate_pct": 43.33,
+          "base_rate_pct": 0.0,
+          "mcnemar_exact_p": 6.617e-24
+        },
+        {
+          "draw": "seed102",
+          "r2_strict": 88,
+          "base_strict": 0,
+          "flights": 180,
+          "r2_rate_pct": 48.89,
+          "base_rate_pct": 0.0,
+          "mcnemar_exact_p": 6.462e-27
+        },
+        {
+          "draw": "seed103",
+          "r2_strict": 83,
+          "base_strict": 0,
+          "flights": 180,
+          "r2_rate_pct": 46.11,
+          "base_rate_pct": 0.0,
+          "mcnemar_exact_p": 2.068e-25
+        }
+      ],
+      "per_tier_r2": {
+        "T1": {
+          "strict": 76,
+          "total": 90,
+          "rate_pct": 84.44
+        },
+        "T2": {
+          "strict": 67,
+          "total": 90,
+          "rate_pct": 74.44
+        },
+        "T3": {
+          "strict": 41,
+          "total": 90,
+          "rate_pct": 45.56
+        },
+        "T4": {
+          "strict": 4,
+          "total": 90,
+          "rate_pct": 4.44
+        },
+        "T5": {
+          "strict": 5,
+          "total": 90,
+          "rate_pct": 5.56
+        },
+        "T6": {
+          "strict": 56,
+          "total": 90,
+          "rate_pct": 62.22
+        }
+      }
+    },
+    "leave_3000_out_29_seeds_522": {
+      "r2_strict": 241,
+      "r2_total": 522,
+      "r2_rate_pct": 46.17,
+      "base_strict": 0,
+      "base_total": 522,
+      "base_rate_pct": 0.0,
+      "scenario_count": 174,
+      "seed_count": 29,
+      "ci95_scenario_clustered_pct": [
+        40.32,
+        52.02
+      ],
+      "ci95_seed_clustered_pct": [
+        42.88,
+        49.46
+      ],
+      "per_draw": [
+        {
+          "draw": "seed101",
+          "r2_strict": 75,
+          "base_strict": 0,
+          "flights": 174,
+          "r2_rate_pct": 43.1,
+          "base_rate_pct": 0.0,
+          "mcnemar_exact_p": 5.294e-23
+        },
+        {
+          "draw": "seed102",
+          "r2_strict": 86,
+          "base_strict": 0,
+          "flights": 174,
+          "r2_rate_pct": 49.43,
+          "base_rate_pct": 0.0,
+          "mcnemar_exact_p": 2.585e-26
+        },
+        {
+          "draw": "seed103",
+          "r2_strict": 80,
+          "base_strict": 0,
+          "flights": 174,
+          "r2_rate_pct": 45.98,
+          "base_rate_pct": 0.0,
+          "mcnemar_exact_p": 1.654e-24
+        }
+      ],
+      "per_tier_r2": {
+        "T1": {
+          "strict": 74,
+          "total": 87,
+          "rate_pct": 85.06
+        },
+        "T2": {
+          "strict": 65,
+          "total": 87,
+          "rate_pct": 74.71
+        },
+        "T3": {
+          "strict": 40,
+          "total": 87,
+          "rate_pct": 45.98
+        },
+        "T4": {
+          "strict": 4,
+          "total": 87,
+          "rate_pct": 4.6
+        },
+        "T5": {
+          "strict": 4,
+          "total": 87,
+          "rate_pct": 4.6
+        },
+        "T6": {
+          "strict": 54,
+          "total": 87,
+          "rate_pct": 62.07
+        }
+      }
+    },
+    "delta_pp_leave_3000_out_minus_full": 0.06
+  },
+  "historical_test180": {
+    "full_30_seeds_540": {
+      "r2_strict": 246,
+      "r2_total": 540,
+      "r2_rate_pct": 45.56,
+      "base_strict": 0,
+      "base_total": 180,
+      "base_rate_pct": 0.0,
+      "scenario_count": 180,
+      "seed_count": 30,
+      "ci95_scenario_clustered_pct": [
+        39.9,
+        51.22
+      ],
+      "ci95_seed_clustered_pct": [
+        42.32,
+        48.79
+      ],
+      "per_draw": [
+        {
+          "draw": "draw1",
+          "r2_strict": 78,
+          "base_strict": 0,
+          "flights": 180,
+          "r2_rate_pct": 43.33,
+          "base_rate_pct": 0.0,
+          "mcnemar_exact_p": 6.617e-24
+        },
+        {
+          "draw": "draw2",
+          "r2_strict": 85,
+          "base_strict": 0,
+          "flights": 180,
+          "r2_rate_pct": 47.22,
+          "base_rate_pct": 0.0,
+          "mcnemar_exact_p": 5.17e-26
+        },
+        {
+          "draw": "draw3",
+          "r2_strict": 83,
+          "base_strict": 0,
+          "flights": 180,
+          "r2_rate_pct": 46.11,
+          "base_rate_pct": 0.0,
+          "mcnemar_exact_p": 2.068e-25
+        }
+      ],
+      "per_tier_r2": {
+        "T1": {
+          "strict": 83,
+          "total": 90,
+          "rate_pct": 92.22
+        },
+        "T2": {
+          "strict": 59,
+          "total": 90,
+          "rate_pct": 65.56
+        },
+        "T3": {
+          "strict": 49,
+          "total": 90,
+          "rate_pct": 54.44
+        },
+        "T4": {
+          "strict": 1,
+          "total": 90,
+          "rate_pct": 1.11
+        },
+        "T5": {
+          "strict": 8,
+          "total": 90,
+          "rate_pct": 8.89
+        },
+        "T6": {
+          "strict": 46,
+          "total": 90,
+          "rate_pct": 51.11
+        }
+      }
+    },
+    "leave_3000_out_29_seeds_522": {
+      "r2_strict": 240,
+      "r2_total": 522,
+      "r2_rate_pct": 45.98,
+      "base_strict": 0,
+      "base_total": 174,
+      "base_rate_pct": 0.0,
+      "scenario_count": 174,
+      "seed_count": 29,
+      "ci95_scenario_clustered_pct": [
+        40.2,
+        51.75
+      ],
+      "ci95_seed_clustered_pct": [
+        42.74,
+        49.21
+      ],
+      "per_draw": [
+        {
+          "draw": "draw1",
+          "r2_strict": 76,
+          "base_strict": 0,
+          "flights": 174,
+          "r2_rate_pct": 43.68,
+          "base_rate_pct": 0.0,
+          "mcnemar_exact_p": 2.647e-23
+        },
+        {
+          "draw": "draw2",
+          "r2_strict": 82,
+          "base_strict": 0,
+          "flights": 174,
+          "r2_rate_pct": 47.13,
+          "base_rate_pct": 0.0,
+          "mcnemar_exact_p": 4.136e-25
+        },
+        {
+          "draw": "draw3",
+          "r2_strict": 82,
+          "base_strict": 0,
+          "flights": 174,
+          "r2_rate_pct": 47.13,
+          "base_rate_pct": 0.0,
+          "mcnemar_exact_p": 4.136e-25
+        }
+      ],
+      "per_tier_r2": {
+        "T1": {
+          "strict": 81,
+          "total": 87,
+          "rate_pct": 93.1
+        },
+        "T2": {
+          "strict": 57,
+          "total": 87,
+          "rate_pct": 65.52
+        },
+        "T3": {
+          "strict": 47,
+          "total": 87,
+          "rate_pct": 54.02
+        },
+        "T4": {
+          "strict": 1,
+          "total": 87,
+          "rate_pct": 1.15
+        },
+        "T5": {
+          "strict": 8,
+          "total": 87,
+          "rate_pct": 9.2
+        },
+        "T6": {
+          "strict": 46,
+          "total": 87,
+          "rate_pct": 52.87
+        }
+      }
+    },
+    "delta_pp_leave_3000_out_minus_full": 0.42
+  }
+}

@@ -4,9 +4,11 @@
 from __future__ import annotations
 
 import argparse
+import collections
 import contextlib
 import inspect
 import json
+import os
 import sys
 import tempfile
 import time
@@ -126,7 +128,9 @@ def _write_report(path: Path | None, report: dict[str, Any]) -> None:
     if path is None:
         return
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    tmp_path = path.with_name(f".{path.name}.tmp.{os.getpid()}")
+    tmp_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp_path, path)
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -274,11 +278,13 @@ def main(argv: list[str] | None = None) -> int:
             "model_summary": model_summary,
             "baselines": {},
         }
-        _write_report(report_path, report)
-
+        expected_identities = collections.Counter(pairs * args.num_samples)
+        actual_identities = collections.Counter((r.tier, r.seed) for r in model_records)
         problems: list[str] = []
         if len(model_records) != expected_episodes:
             problems.append(f"{len(model_records)} of {expected_episodes} episodes were written to {traj_path}")
+        elif actual_identities != expected_identities:
+            problems.append(f"episode (tier, seed) identity set mismatch against expected {expected_episodes} flights")
         if model_summary["overall"]["generation_errors"]:
             problems.append(f"{model_summary['overall']['generation_errors']} episode(s) ended on a generation_error")
         if problems:
@@ -307,7 +313,7 @@ def main(argv: list[str] | None = None) -> int:
                 "classical_ticks": classical_summary,
                 f"rule4_{args.encoding}": rule4_summary,
             }
-            _write_report(report_path, report)
+        _write_report(report_path, report)
 
         print(
             f"wall time {elapsed:.1f}s, {completions} model completions, "

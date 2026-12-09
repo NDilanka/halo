@@ -1,0 +1,134 @@
+{
+  "schema_version": 1,
+  "audit": "OpenRouter Dual-Order Position-Bias & Order-Flip Forensic Breakdown (Offline Tally from Raw 400-Verdict Archive)",
+  "archive_sha256": "077ac10bb3a57f51ec1ad6541fe1355b30431f3dd2a43449ab611d9369319870",
+  "source_jsonl_files": {
+    "judge_anthropic_claude-sonnet-5.5.jsonl": {
+      "bytes": 147591,
+      "sha256": "4aabb1bfad2678208089be240ed2bcfbd88e021ddec3085951497e62f64d70c4"
+    },
+    "judge_openai_gpt-4.1.jsonl": {
+      "bytes": 130030,
+      "sha256": "0fd8ac21d612eed815ce8545f6505faf2d3c6a2af9636d59e940beb6ce00abb4"
+    }
+  },
+  "key_finding": "Across 400 blind verdicts (100 matched UltraChat pairs x 2 orders x 2 cross-family judges), neither judge detected a statistically significant preference between dagger_r2_100 and Base Qwen3-4B (half-tie score 47.25% = 189.0/400; R2 win+tie 57.5% vs Base win+tie 63.0%; pooled exact binomial p=0.239), whereas both judges exhibited strong Slot-B recency bias (Slot B picked 239 times vs Slot A 79 times across 318 decisive verdicts, 75.16%, p=7.60e-20; GPT-4.1 flipped winners across A/B vs B/A on 53/100 prompts vs 9/100 for Claude Sonnet 5.5). Dual-order counterbalancing neutralized this bias exactly.",
+  "pooled_400_verdicts": {
+    "completed_verdicts": 400,
+    "r2_wins": 148,
+    "base_wins": 170,
+    "ties": 82,
+    "r2_half_tie_numerator": 189.0,
+    "r2_half_tie_score_pct": 47.25,
+    "base_half_tie_score_pct": 52.75,
+    "r2_win_plus_tie_pct": 57.5,
+    "base_win_plus_tie_pct": 63.0,
+    "exact_binomial_p": 0.2389,
+    "slot_a_picks": 79,
+    "slot_b_picks": 239,
+    "slot_b_share_of_decisive_pct": 75.16,
+    "slot_b_vs_slot_a_exact_binomial_p": 7.603e-20,
+    "full_order_flips_out_of_200_judge_items": 62,
+    "full_order_flip_rate_pct": 31.0,
+    "exact_order_consistency_out_of_200_judge_items": 86
+  },
+  "judges": [
+    {
+      "judge_model": "anthropic/claude-sonnet-5.5",
+      "completed_verdicts": 200,
+      "independent_prompt_pairs": 100,
+      "raw_verdicts": {
+        "r2_wins": 65,
+        "base_wins": 77,
+        "ties": 58,
+        "r2_half_tie_score_pct": 47.0,
+        "base_half_tie_score_pct": 53.0,
+        "r2_win_plus_tie_pct": 61.5,
+        "base_win_plus_tie_pct": 67.5,
+        "non_tie_r2_win_rate_pct": 45.77,
+        "exact_binomial_p": 0.356
+      },
+      "position_bias": {
+        "slot_a_picks": 48,
+        "slot_b_picks": 94,
+        "ties": 58,
+        "slot_b_share_of_decisive_pct": 66.2,
+        "slot_b_vs_slot_a_exact_binomial_p": 0.0001408,
+        "dual_order_exact_consistency_count": 55,
+        "dual_order_exact_consistency_pct": 55.0,
+        "full_order_flip_count": 9,
+        "full_order_flip_rate_pct": 9.0,
+        "full_order_flips_always_slot_b": 9,
+        "full_order_flips_always_slot_a": 0,
+        "order_outcome_matrix_n100": {
+          "candA=base|candB=base": 22,
+          "candA=base|candB=r2": 9,
+          "candA=base|candB=tie": 22,
+          "candA=r2|candB=r2": 22,
+          "candA=r2|candB=tie": 2,
+          "candA=tie|candB=base": 2,
+          "candA=tie|candB=r2": 10,
+          "candA=tie|candB=tie": 11
+        }
+      },
+      "position_debiased_item_level_n100": {
+        "debiased_r2_wins": 34,
+        "debiased_base_wins": 46,
+        "debiased_ties_and_flips": 20,
+        "exact_sign_test_p": 0.2185,
+        "strict_order_consistent_r2_wins": 22,
+        "strict_order_consistent_base_wins": 22,
+        "strict_order_consistent_both_tie": 11,
+        "strict_order_consistent_p": 1.0
+      }
+    },
+    {
+      "judge_model": "openai/gpt-4.1",
+      "completed_verdicts": 200,
+      "independent_prompt_pairs": 100,
+      "raw_verdicts": {
+        "r2_wins": 83,
+        "base_wins": 93,
+        "ties": 24,
+        "r2_half_tie_score_pct": 47.5,
+        "base_half_tie_score_pct": 52.5,
+        "r2_win_plus_tie_pct": 53.5,
+        "base_win_plus_tie_pct": 58.5,
+        "non_tie_r2_win_rate_pct": 47.16,
+        "exact_binomial_p": 0.4976
+      },
+      "position_bias": {
+        "slot_a_picks": 31,
+        "slot_b_picks": 145,
+        "ties": 24,
+        "slot_b_share_of_decisive_pct": 82.39,
+        "slot_b_vs_slot_a_exact_binomial_p": 7.906e-19,
+        "dual_order_exact_consistency_count": 31,
+        "dual_order_exact_consistency_pct": 31.0,
+        "full_order_flip_count": 53,
+        "full_order_flip_rate_pct": 53.0,
+        "full_order_flips_always_slot_b": 51,
+        "full_order_flips_always_slot_a": 2,
+        "order_outcome_matrix_n100": {
+          "candA=base|candB=base": 16,
+          "candA=base|candB=r2": 51,
+          "candA=base|candB=tie": 8,
+          "candA=r2|candB=base": 2,
+          "candA=r2|candB=r2": 11,
+          "candA=tie|candB=r2": 8,
+          "candA=tie|candB=tie": 4
+        }
+      },
+      "position_debiased_item_level_n100": {
+        "debiased_r2_wins": 19,
+        "debiased_base_wins": 24,
+        "debiased_ties_and_flips": 57,
+        "exact_sign_test_p": 0.5424,
+        "strict_order_consistent_r2_wins": 11,
+        "strict_order_consistent_base_wins": 16,
+        "strict_order_consistent_both_tie": 4,
+        "strict_order_consistent_p": 0.4421
+      }
+    }
+  ]
+}

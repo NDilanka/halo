@@ -13,14 +13,18 @@
     "evals_archive_revisions": {
       "dagger_r1_and_r2_gencap": "36c884ad5768b64c4c52a5bf6e0e60b5b18ad6f8",
       "test180_4domain_and_judge30": "b5057a66f3ab81fabd9181e829d3056befd67725",
-      "frontier_12flight_8model": "8457d7aba7c5426324c3f509d7f789f3ea8117ec"
+      "frontier_12flight_8model": "8457d7aba7c5426324c3f509d7f789f3ea8117ec",
+      "cert_branch_b": "8457d7aba7c5426324c3f509d7f789f3ea8117ec"
     },
     "simulator_source_repo": "https://github.com/NDilanka/spacebench",
     "simulator_source_commit": "3a64b68eb08573f443677389789ae2c883820f89",
     "ffi_library_path": "spacebench_dock/lib/libspacebench_dock_ffi.so",
     "ffi_library_sha256": "5537cda507f5003ab6449654174c75d1056862bdb7974a4057f0c94c5f097acd",
     "training_config": "spacebench_dock/configs/sft_qwen3_4b_lora_dagger_r2.yaml",
-    "training_config_sha256": "2b75d52cddbf7b3720d0c020762aec5986c848a305ee89298929fb34a93e3e08"
+    "training_config_sha256": "2b75d52cddbf7b3720d0c020762aec5986c848a305ee89298929fb34a93e3e08",
+    "base_model_revision": "cdbee75f17c01a7cc42f958dc650907174af0554",
+    "reproduce_train_command": "bash spacebench_dock/reproduce_stage4.sh",
+    "reproduce_eval_command": "bash spacebench_dock/judge_eval.sh"
   },
   "upstream_datasets_and_benchmarks": {
     "openai/gsm8k": {
@@ -133,7 +137,7 @@
           "sha256": "b8bd12dda2b26eeec9d67d3a73a3e5412c1aff54231d340ec36e24ff076ea9d5"
         }
       },
-      "command": "python spacebench_dock/eval_4domain_audit.py --compare_pair <BASE_JSON> <R2_JSON> --rescore_ifeval"
+      "command": "python spacebench_dock/eval_4domain_audit.py --compare_pair <BASE_JSON> <R2_JSON>"
     },
     "frontier_baselines_36_zero_shot": {
       "slice": "seeds 3000..3005 x T1..T6 (36 flights; 83 replay-verified completed frontier flights across 6 models)",
@@ -147,24 +151,25 @@
       "command": "python spacebench_dock/eval_frontier_baselines.py --provider <openai|mistral|openrouter> --models <MODEL> --seed_start 3000 --seed_count 6 --max_workers 4"
     },
     "branch_b_clean_room_certification": {
-      "cold_stage4_sft": "HF Job 6b16dd15d4e4160c761b0301 (105.33 min, $8.78, global_step=1462, 76,784,336 attended / 1,094,403 output tokens exact, train_loss=0.1301 exact, eval_loss=0.082473)",
-      "interleaved_3x_paired_test180": "HF Jobs 6b172634d4e4160c761cb65a + 6b172635ee3e16bc21b13fde ($15.63): seeds 101/102/103 R2 78, 88, 83 / 180 = 249/540 (46.11%, 180-scenario CI [40.38%, 51.84%], 30-seed CI [42.79%, 49.43%], 99.9960% valid, 91.48% holds>=1; tiers /90: T1 76, T2 67, T3 41, T4 4, T5 5, T6 56) vs paired Base 0/540 (0.00%, p=2.21e-75)",
+      "cold_stage4_sft": "HF Job 6b16dd15d4e4160c761b0301 (105.33 min, $8.78, global_step=1462, 76,784,336 attended / 1,094,403 output tokens exact, 264,309,400-byte size exact, 4-decimal train_loss=0.1301 exact, eval_loss=0.082473 vs 0.082751 original; distinct bf16 safetensors SHA-256 c49360f4... vs locked 59986be1...)",
+      "interleaved_3x_paired_test180": "HF Jobs 6b172634d4e4160c761cb65a + 6b172635ee3e16bc21b13fde ($15.63; locked adapter): seeds 101/102/103 R2 78, 88, 83 / 180 = 249/540 (+46.11 pp vs paired Base 0/540; per-draw exact McNemar p=6.62e-24, 6.46e-27, 2.07e-25; 180-scenario CI [40.38%, 51.84%], 30-seed CI [42.79%, 49.43%], 99.9960% valid, 91.48% holds>=1; tiers /90: T1 76, T2 67, T3 41, T4 4, T5 5, T6 56)",
       "ffi_replay_verified": "1,080/1,080 exact outcomes & turns, 5,400/5,400 canonical uint64 hashes exact, 0.000000 N*s max error",
       "total_hf_spend": "$24.42 Branch B; $139.40 / $150.00 total campaign HF spend ($10.60 reserve)",
       "result_files": [
         "spacebench_dock/results/branch_b_certification_summary.json"
       ],
-      "hf_archive": "ThecodebtwHGF/spacebench-evals:cert-branch-b/ (51 files)"
+      "hf_archive": "ThecodebtwHGF/spacebench-evals@8457d7aba7c5426324c3f509d7f789f3ea8117ec:cert-branch-b/ (51 files)",
+      "command": "bash spacebench_dock/judge_eval.sh"
     },
     "openrouter_blind_chat_judge": {
       "protocol": "100/100 exact (prompt_id, prompt_sha256) matched UltraChat-100 pairs, dual-order --both_orders (400/400 verdicts)",
       "claude_sonnet_5_5": "$1.1206: raw 65-77 (58 ties, 61.5% win+tie, p=0.356), debiased 34-46 (p=0.219), strict order-consistent exact tie 22 vs 22 (p=1.000), helpfulness -0.050, coherence -0.045, 0/200 leaks",
       "openai_gpt_4_1": "$0.5087: raw 83-93 (24 ties, 53.5% win+tie, p=0.498), debiased 19-24 (p=0.542), strict order-consistent 11 vs 16 (p=0.442), helpfulness -0.050, coherence -0.045, 0/200 leaks",
-      "pooled": "148 R2 / 170 Base / 82 Ties (57.5% win+tie, p=0.239, 0/400 leaks), actual key spend $1.7908 (OpenRouter combined $9.53)",
+      "pooled": "148 R2 / 170 Base / 82 Ties (47.25% half-tie score = 189/400; 57.5% R2 vs 63.0% Base win+tie; exact binomial p=0.239, 0/400 leaks; Slot-B recency bias 239/318 = 75.16% p=7.60e-20 neutralized by --both_orders), actual key spend $1.7908 (OpenRouter combined $9.53)",
       "result_files": [
         "spacebench_dock/results/openrouter_blind_chat_judge_summary.json"
       ],
-      "command": "python -m spacebench_dock.eval_openrouter_chat_judge --base_json plain_chat_base_100_matched.json --cand_json plain_chat_r2_100_matched.json --both_orders --judges anthropic/claude-sonnet-5.5,openai/gpt-4.1"
+      "command": "python -m spacebench_dock.eval_openrouter_chat_judge --base_json plain_chat_base_100_matched.json --cand_json plain_chat_r2_100_matched.json --both_orders --judge_models anthropic/claude-sonnet-5.5,openai/gpt-4.1"
     },
     "matched_12flight_8model_frontier": {
       "slice": "seeds 3000..3001 x T1..T6 (12 flights; 48/48 new flights FFI replay exact across 240/240 canonical uint64 hashes)",
@@ -174,6 +179,29 @@
         "spacebench_dock/results/matched_12flight_8model_summary.json"
       ],
       "hf_archive_prefix": "ThecodebtwHGF/spacebench-evals@8457d7aba7c5426324c3f509d7f789f3ea8117ec:frontier-12flight-8model/"
+    },
+    "seed3000_leave_one_out_sensitivity": {
+      "branch_b_leave_3000_out_522": "241/522 (46.17%, +0.06 pp vs full 46.11%; 174-scenario CI [40.32%, 52.02%]; Base 0/522; seed 3000 alone 8/18 = 44.44%)",
+      "historical_leave_3000_out_522": "240/522 (45.98%, +0.42 pp vs full 45.56%; 174-scenario CI [40.20%, 51.75%]; Base 0/174; seed 3000 alone 6/18 = 33.33%)",
+      "result_files": [
+        "spacebench_dock/results/seed3000_sensitivity_summary.json"
+      ]
+    },
+    "gencap_ifeval_bfcl_dedup_audit": {
+      "scope": "541 Google IFEval prompts + 400 BFCL v3 prompts (200 simple + 200 multiple, ID-matched 400/400) vs full Stage 4 DAgger R2 corpus (23,790 rows, 244,488 messages @ 91668f44)",
+      "overlap": "0/941 exact, 0/941 normalized, 0/941 substring (>=30 chars), 0/941 near-duplicate (8-gram Jaccard >= 0.5; max observed Jaccard = 0.0)",
+      "result_files": [
+        "spacebench_dock/results/gencap_dedup_audit.json"
+      ]
+    },
+    "openrouter_position_bias_forensics": {
+      "scope": "Offline tally of all 400 raw dual-order verdicts (100 matched UltraChat pairs x 2 orders x 2 cross-family judges)",
+      "pooled": "148 R2 / 170 Base / 82 Ties (47.25% half-tie score = 189/400; 57.5% R2 vs 63.0% Base win+tie; p=0.2389)",
+      "slot_b_recency_bias": "239 Slot B vs 79 Slot A across 318 decisive verdicts (75.16%, exact binomial p=7.603e-20); 62/200 judge-items flipped winners across orders (60/62 always Slot B: GPT-4.1 53/100 [51/53 Slot B], Claude Sonnet 5.5 9/100 [9/9 Slot B])",
+      "strict_order_consistent": "Claude Sonnet 5.5 22 vs 22 (p=1.0000); GPT-4.1 11 vs 16 (p=0.4421)",
+      "result_files": [
+        "spacebench_dock/results/openrouter_position_bias_summary.json"
+      ]
     }
   },
   "result_files_sha256": {
@@ -200,6 +228,10 @@
     "spacebench_dock/results/gencap_4domain_judge30_eval_meta.json": {
       "bytes": 1259,
       "sha256": "030cf99c5778d06d78fce6a0e4775abd7a5f5850d0644afbc051de5e69e62a93"
+    },
+    "spacebench_dock/results/gencap_dedup_audit.json": {
+      "bytes": 1735,
+      "sha256": "48abe46a8052526921db1529cf8a70c6d196e9b1aa42794ddb5238d99d07d815"
     },
     "spacebench_dock/results/gencap_summary.json": {
       "bytes": 4117,
@@ -228,6 +260,14 @@
     "spacebench_dock/results/openrouter_blind_chat_judge_summary.json": {
       "bytes": 4634,
       "sha256": "764dc57ae35a4785b6f5b73b7a2ea081d27f4c8f5a623d8f2d92f70dc8f82f62"
+    },
+    "spacebench_dock/results/openrouter_position_bias_summary.json": {
+      "bytes": 5143,
+      "sha256": "5e6a5c7d767f95410f34394141f0e40f6beb5d9285731f9933268034c3a755f0"
+    },
+    "spacebench_dock/results/seed3000_sensitivity_summary.json": {
+      "bytes": 9023,
+      "sha256": "45bd87a0129efaee93a2cd4040d84b8c771b528fcab5a9d04df09012adde9b4c"
     },
     "spacebench_dock/results/test180_base_custom.analysis.json": {
       "bytes": 11449,

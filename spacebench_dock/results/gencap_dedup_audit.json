@@ -1,0 +1,50 @@
+{
+  "schema_version": 1,
+  "audit": "IFEval (541) and BFCL v3 (400) Exact + Normalized + 8-gram Near-Duplicate Scan vs Stage 4 DAgger R2 Corpus",
+  "stage4_corpus": {
+    "repo": "ThecodebtwHGF/spacebench-sft-rule4",
+    "revision": "91668f44c2c0d2a46ce7553bc108d949ba5a01b3",
+    "subdir": "dagger_r2_v1",
+    "train_jsonl_sha256": "038fd9679b1cab113ef774a024705ac8abf242d295aae6fc166b9d9fa3ee9d00",
+    "test_jsonl_sha256": "fa4e1545f01dfded1f31c35d04d16bf1540b5a28c443611337552d2381821bc6",
+    "total_rows_scanned": 23790,
+    "spacebench_rows": 22400,
+    "replay_rows": 1390,
+    "total_messages_scanned": 244488,
+    "replay_user_prompts_ngram_indexed": 1389
+  },
+  "ifeval_n541": {
+    "evaluated_items": 541,
+    "exact_string_matches": 0,
+    "normalized_text_matches": 0,
+    "substring_matches_ge30chars": 0,
+    "near_duplicate_8gram_jaccard_ge_0_5": 0,
+    "max_observed_8gram_jaccard": 0.0,
+    "max_observed_pair": null,
+    "exact_hit_ids": [],
+    "norm_hit_ids": [],
+    "substr_hits": [],
+    "near_dup_hits": []
+  },
+  "bfcl_v3_n400": {
+    "splits": "BFCL_v3_simple (first 200) + BFCL_v3_multiple (first 200), ID-matched 400/400 against audit4_dagger_r2_100.json",
+    "evaluated_items": 400,
+    "exact_string_matches": 0,
+    "normalized_text_matches": 0,
+    "substring_matches_ge30chars": 0,
+    "near_duplicate_8gram_jaccard_ge_0_5": 0,
+    "max_observed_8gram_jaccard": 0.0,
+    "max_observed_pair": null,
+    "exact_hit_ids": [],
+    "norm_hit_ids": [],
+    "substr_hits": [],
+    "near_dup_hits": []
+  },
+  "combined_summary": {
+    "total_eval_prompts_scanned": 941,
+    "exact_matches": 0,
+    "normalized_matches": 0,
+    "substring_matches_ge30chars": 0,
+    "near_duplicates_jaccard_ge_0_5": 0
+  }
+}
